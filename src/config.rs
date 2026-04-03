@@ -164,22 +164,32 @@ pub const VEHICLE_SPEED: f64 = 150.0;
 
 /// Spawn position for a vehicle coming from the north (heading south).
 /// Centered in the southbound lane (x = 540..600), just above the visible window.
-#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
 pub const SPAWN_NORTH: (f64, f64) = (570.0, -20.0);
 
 /// Spawn position for a vehicle coming from the south (heading north).
 /// Centered in the northbound lane (x = 600..660), just below the visible window.
-#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
 pub const SPAWN_SOUTH: (f64, f64) = (630.0, 1220.0);
 
 /// Spawn position for a vehicle coming from the east (heading west).
 /// Centered in the westbound lane (y = 540..600), just right of the visible window.
-#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
 pub const SPAWN_EAST: (f64, f64) = (1220.0, 570.0);
 
 /// Spawn position for a vehicle coming from the west (heading east).
 /// Centered in the eastbound lane (y = 600..660), just left of the visible window.
 pub const SPAWN_WEST: (f64, f64) = (-20.0, 630.0);
+
+// ---------------------------------------------------------------------------
+// Spawning
+// ---------------------------------------------------------------------------
+
+/// Minimum cooldown in seconds between spawning vehicles in the same lane.
+/// Prevents key-holding from spamming overlapping vehicles.
+pub const SPAWN_COOLDOWN_SECS: f64 = 1.0;
+
+/// Minimum distance in pixels from the spawn point that must be clear of
+/// other vehicles before a new vehicle can be spawned in that lane.
+/// Prevents spawning on top of a slow-moving or recently spawned vehicle.
+pub const SPAWN_SAFETY_DISTANCE: f64 = 80.0;
 
 // ---------------------------------------------------------------------------
 // Route colors (RGB)

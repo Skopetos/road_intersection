@@ -6,3 +6,4 @@ description = "A real-time traffic intersection simulation using SDL2"
 
 [dependencies]
 sdl2 = { version = "0.36" }
+rand = "0.8"

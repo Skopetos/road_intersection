@@ -16,10 +16,10 @@
 //!   `Exiting` → vehicle has cleared the intersection and is leaving the screen.
 
 use crate::config::{
-    COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT,
-    EXIT_EAST_BOUND, EXIT_NORTH_BOUND, EXIT_SOUTH_BOUND, EXIT_WEST_BOUND,
-    STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND, STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND,
-    VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT, VEHICLE_SPEED,
+    COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT, EXIT_EAST_BOUND, EXIT_NORTH_BOUND,
+    EXIT_SOUTH_BOUND, EXIT_WEST_BOUND, STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND,
+    STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND, VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT,
+    VEHICLE_SPEED,
 };
 use crate::traffic_light::{Direction, LightState};
 
@@ -32,7 +32,6 @@ use crate::traffic_light::{Direction, LightState};
 /// Each route maps to a distinct color so the viewer can tell at a glance
 /// what the vehicle intends to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Left and Right will be used in Task 7 (keyboard-controlled spawning).
 pub enum Route {
     /// Continue straight through the intersection (White).
     Straight,
@@ -296,7 +295,11 @@ mod tests {
             v.update(0.016, LightState::Red);
         }
 
-        assert_eq!(v.state, VehicleState::Waiting, "vehicle should be waiting at red");
+        assert_eq!(
+            v.state,
+            VehicleState::Waiting,
+            "vehicle should be waiting at red"
+        );
         assert!(
             (v.velocity - 0.0).abs() < f64::EPSILON,
             "vehicle velocity should be zero while waiting"

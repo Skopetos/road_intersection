@@ -3,24 +3,26 @@
 //! Responsibilities:
 //!   1. Initialize SDL2 subsystems (video).
 //!   2. Create an 800x800 window with a canvas for rendering.
-//!   3. Run the game loop: handle events, clear to grass-green, present, cap FPS.
+//!   3. Run the game loop: handle input, update simulation, render, cap FPS.
 //!   4. Shut down cleanly on `Esc` or window-close.
 
 mod config;
+mod input;
 mod renderer;
 mod road;
 mod traffic_light;
 mod vehicle;
 
-use config::{
-    COLOR_GRASS, FRAME_DURATION_MS, SPAWN_WEST, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
-};
-use sdl2::event::Event;
-use sdl2::keyboard::Keycode;
+use config::{COLOR_GRASS, FRAME_DURATION_MS, SPAWN_COOLDOWN_SECS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH};
+use rand::seq::SliceRandom;
 use sdl2::pixels::Color;
+use std::collections::HashMap;
 use std::time::Instant;
 use traffic_light::Direction;
 use vehicle::{Route, Vehicle};
+
+/// All routes a vehicle can take, used for random selection at spawn time.
+const ALL_ROUTES: [Route; 3] = [Route::Straight, Route::Left, Route::Right];
 
 fn main() -> Result<(), String> {
     // -----------------------------------------------------------------------
@@ -52,12 +54,15 @@ fn main() -> Result<(), String> {
     let mut traffic_lights = traffic_light::create_initial_lights();
     let mut light_controller = traffic_light::TrafficController::new();
 
-    // Spawn a test vehicle heading east (coming from the west).
-    // Direction::West green phase doesn't come until ~10.5s into the cycle,
-    // so the vehicle will hit a red light and we can observe it stop and wait.
-    let mut vehicles: Vec<Vehicle> = vec![
-        Vehicle::new(1, SPAWN_WEST, Direction::West, Route::Straight),
-    ];
+    // Vehicle list grows dynamically as the player spawns vehicles via keyboard.
+    let mut vehicles: Vec<Vehicle> = Vec::new();
+
+    // Monotonically increasing ID counter for unique vehicle identification.
+    let mut next_vehicle_id: u64 = 1;
+
+    // Per-direction spawn cooldown timers. Each entry tracks the remaining
+    // cooldown in seconds before another vehicle can be spawned in that lane.
+    let mut spawn_cooldowns: HashMap<Direction, f64> = HashMap::new();
 
     // -----------------------------------------------------------------------
     // 3. Game loop
@@ -74,24 +79,40 @@ fn main() -> Result<(), String> {
         last_frame_time = now;
 
         // --- Event handling ------------------------------------------------
-        for event in event_pump.poll_iter() {
-            match event {
-                // Window close button (the X).
-                Event::Quit { .. } => {
-                    running = false;
-                }
-                // Escape key pressed.
-                Event::KeyDown {
-                    keycode: Some(Keycode::Escape),
-                    ..
-                } => {
-                    running = false;
-                }
-                _ => {}
+        let input_result = input::process_events(&mut event_pump);
+
+        if input_result.quit {
+            running = false;
+        }
+
+        // --- Spawn logic ---------------------------------------------------
+        // Tick down all active cooldowns.
+        for cooldown in spawn_cooldowns.values_mut() {
+            *cooldown -= delta_time;
+        }
+
+        // Attempt to spawn a vehicle if a spawn key was pressed.
+        if let Some(direction) = input_result.spawn_direction {
+            let cooldown = spawn_cooldowns.get(&direction).copied().unwrap_or(0.0);
+
+            if cooldown <= 0.0 && input::is_spawn_clear(direction, &vehicles) {
+                // Pick a random route for this vehicle.
+                let mut rng = rand::thread_rng();
+                let route = ALL_ROUTES
+                    .choose(&mut rng)
+                    .copied()
+                    .unwrap_or(Route::Straight);
+
+                let spawn_pos = input::spawn_position_for(direction);
+                let vehicle = Vehicle::new(next_vehicle_id, spawn_pos, direction, route);
+                vehicles.push(vehicle);
+
+                next_vehicle_id += 1;
+                spawn_cooldowns.insert(direction, SPAWN_COOLDOWN_SECS);
             }
         }
 
-        // --- Update simulation state ------------------------------------------
+        // --- Update simulation state ---------------------------------------
         light_controller.update(delta_time);
         light_controller.apply(&mut traffic_lights);
 
@@ -123,6 +144,6 @@ fn main() -> Result<(), String> {
         }
     }
 
-    // SDL2 resources are dropped automatically here — clean shutdown.
+    // SDL2 resources are dropped automatically here - clean shutdown.
     Ok(())
 }

@@ -16,7 +16,7 @@
 //! vehicle decides first (it checks the traffic light), and trailing vehicles
 //! react to the leader's updated position.
 
-use crate::config::{SAFETY_GAP, VEHICLE_SPEED};
+use crate::config::{DESPAWN_MARGIN, SAFETY_GAP, VEHICLE_SPEED, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::traffic_light::{Direction, LightState, TrafficController, TrafficLight};
 use crate::vehicle::{Vehicle, VehicleState};
 
@@ -29,18 +29,21 @@ use crate::vehicle::{Vehicle, VehicleState};
 /// 2. Sorting vehicles front-to-back per lane.
 /// 3. Following-distance checks (trailing vehicles stop when too close).
 /// 4. Individual vehicle updates (traffic-light obedience, movement).
+/// 5. Despawning vehicles that have left the screen.
+///
+/// Returns the number of vehicles despawned this tick (for throughput tracking).
 ///
 /// # Arguments
-/// * `vehicles` - Mutable slice of all active vehicles in the simulation.
+/// * `vehicles` - Mutable vec of all active vehicles in the simulation.
 /// * `light_controller` - The traffic controller managing signal phases.
 /// * `traffic_lights` - The four traffic light structs (updated in-place).
 /// * `dt` - Elapsed time in seconds since the previous frame.
 pub fn tick(
-    vehicles: &mut [Vehicle],
+    vehicles: &mut Vec<Vehicle>,
     light_controller: &mut TrafficController,
     traffic_lights: &mut [TrafficLight],
     dt: f64,
-) {
+) -> usize {
     // --- 1. Advance traffic lights ----------------------------------------
     light_controller.update(dt);
     light_controller.apply(traffic_lights);
@@ -72,6 +75,36 @@ pub fn tick(
         // Run the normal per-vehicle state-machine update.
         vehicles[i].update(dt, light);
     }
+
+    // --- 5. Remove vehicles that have left the screen --------------------
+    despawn_exited(vehicles)
+}
+
+/// Remove vehicles whose center is more than [`DESPAWN_MARGIN`] pixels
+/// past any window edge.
+///
+/// Only vehicles in the [`VehicleState::Exiting`] state are candidates for
+/// removal — other states should never be off-screen.
+///
+/// Returns the number of vehicles removed this call.
+fn despawn_exited(vehicles: &mut Vec<Vehicle>) -> usize {
+    let before = vehicles.len();
+
+    let x_min = -DESPAWN_MARGIN;
+    let x_max = WINDOW_WIDTH as f64 + DESPAWN_MARGIN;
+    let y_min = -DESPAWN_MARGIN;
+    let y_max = WINDOW_HEIGHT as f64 + DESPAWN_MARGIN;
+
+    vehicles.retain(|v| {
+        // Only despawn vehicles that are in the Exiting state.
+        if v.state != VehicleState::Exiting {
+            return true;
+        }
+        // Keep the vehicle if its center is still within the padded bounds.
+        v.pos.0 > x_min && v.pos.0 < x_max && v.pos.1 > y_min && v.pos.1 < y_max
+    });
+
+    before - vehicles.len()
 }
 
 /// Sort the vehicle vec so that within each direction group, the vehicle
@@ -281,7 +314,7 @@ mod tests {
 
         // Run many frames so vehicles reach the stop line and queue up.
         for _ in 0..600 {
-            tick(&mut vehicles[..], &mut light_controller, &mut traffic_lights, 0.016);
+            tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
         }
 
         // All vehicles should have stopped (Waiting or Approaching with velocity 0).
@@ -328,6 +361,60 @@ mod tests {
             v.velocity > 0.0,
             "in-intersection vehicle should not be stopped by following distance"
         );
+    }
+
+    #[test]
+    fn despawn_removes_exiting_vehicles_past_window() {
+        // Place an Exiting vehicle well past the bottom edge of the window.
+        let mut v = southbound_vehicle(1, 1300.0);
+        v.state = VehicleState::Exiting;
+
+        let mut vehicles = vec![v];
+        let removed = despawn_exited(&mut vehicles);
+
+        assert_eq!(removed, 1, "vehicle past bottom edge should be despawned");
+        assert!(vehicles.is_empty(), "vehicle list should be empty");
+    }
+
+    #[test]
+    fn despawn_keeps_exiting_vehicles_still_on_screen() {
+        // Place an Exiting vehicle still within the visible window.
+        let mut v = southbound_vehicle(2, 800.0);
+        v.state = VehicleState::Exiting;
+
+        let mut vehicles = vec![v];
+        let removed = despawn_exited(&mut vehicles);
+
+        assert_eq!(removed, 0, "on-screen vehicle should not be despawned");
+        assert_eq!(vehicles.len(), 1);
+    }
+
+    #[test]
+    fn despawn_does_not_remove_non_exiting_vehicles() {
+        // An Approaching vehicle off-screen (e.g. just spawned) must not be removed.
+        let v = southbound_vehicle(3, -30.0);
+        assert_eq!(v.state, VehicleState::Approaching);
+
+        let mut vehicles = vec![v];
+        let removed = despawn_exited(&mut vehicles);
+
+        assert_eq!(removed, 0, "non-Exiting vehicle should never be despawned");
+        assert_eq!(vehicles.len(), 1);
+    }
+
+    #[test]
+    fn tick_returns_despawn_count() {
+        // Place an Exiting vehicle far off-screen so it gets removed in one tick.
+        let mut v = southbound_vehicle(1, 1500.0);
+        v.state = VehicleState::Exiting;
+
+        let mut vehicles = vec![v];
+        let mut light_controller = TrafficController::new();
+        let mut traffic_lights = crate::traffic_light::create_initial_lights();
+
+        let despawned = tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
+        assert_eq!(despawned, 1, "tick should report one despawned vehicle");
+        assert!(vehicles.is_empty());
     }
 
     #[test]

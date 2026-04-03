@@ -66,6 +66,10 @@ fn main() -> Result<(), String> {
     // cooldown in seconds before another vehicle can be spawned in that lane.
     let mut spawn_cooldowns: HashMap<Direction, f64> = HashMap::new();
 
+    // Running total of vehicles that have been despawned after leaving the
+    // screen. Available for a future HUD display (Task 13).
+    let mut _total_throughput: u64 = 0;
+
     // -----------------------------------------------------------------------
     // 3. Game loop
     // -----------------------------------------------------------------------
@@ -116,13 +120,14 @@ fn main() -> Result<(), String> {
 
         // --- Update simulation state ---------------------------------------
         // The simulation module handles traffic light cycling, following-distance
-        // checks, and per-vehicle state-machine updates in one coordinated step.
-        simulation::tick(
-            &mut vehicles[..],
+        // checks, per-vehicle state-machine updates, and despawn in one step.
+        let despawned = simulation::tick(
+            &mut vehicles,
             &mut light_controller,
             &mut traffic_lights,
             delta_time,
         );
+        _total_throughput += despawned as u64;
 
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).

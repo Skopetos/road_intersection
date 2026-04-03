@@ -186,6 +186,11 @@ pub const SPAWN_WEST: (f64, f64) = (-20.0, 630.0);
 /// Prevents key-holding from spamming overlapping vehicles.
 pub const SPAWN_COOLDOWN_SECS: f64 = 1.0;
 
+/// Margin in pixels beyond the window edge before a vehicle is despawned.
+/// A vehicle whose center is more than this many pixels past any window edge
+/// is considered fully off-screen and safe to remove from the simulation.
+pub const DESPAWN_MARGIN: f64 = 50.0;
+
 /// Minimum distance in pixels from the spawn point that must be clear of
 /// other vehicles before a new vehicle can be spawned in that lane.
 /// Prevents spawning on top of a slow-moving or recently spawned vehicle.

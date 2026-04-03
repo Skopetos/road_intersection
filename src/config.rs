@@ -164,6 +164,7 @@ pub const VEHICLE_SPEED: f64 = 150.0;
 
 /// Spawn position for a vehicle coming from the north (heading south).
 /// Centered in the southbound lane (x = 540..600), just above the visible window.
+#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
 pub const SPAWN_NORTH: (f64, f64) = (570.0, -20.0);
 
 /// Spawn position for a vehicle coming from the south (heading north).
@@ -178,7 +179,6 @@ pub const SPAWN_EAST: (f64, f64) = (1220.0, 570.0);
 
 /// Spawn position for a vehicle coming from the west (heading east).
 /// Centered in the eastbound lane (y = 600..660), just left of the visible window.
-#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
 pub const SPAWN_WEST: (f64, f64) = (-20.0, 630.0);
 
 // ---------------------------------------------------------------------------
@@ -193,3 +193,44 @@ pub const COLOR_ROUTE_LEFT: (u8, u8, u8) = (100, 149, 237);
 
 /// Color for vehicles turning right — Yellow / Gold.
 pub const COLOR_ROUTE_RIGHT: (u8, u8, u8) = (255, 215, 0);
+
+// ---------------------------------------------------------------------------
+// Stop line positions (f64, for sub-pixel vehicle logic)
+// ---------------------------------------------------------------------------
+// These define where a vehicle's FRONT EDGE must stop at a red light.
+// The vehicle center must be offset by half the vehicle length so the front
+// edge sits exactly at the stop line.
+
+/// Stop line y-coordinate for southbound vehicles (Direction::North).
+/// The stop line is at the top edge of the intersection.
+pub const STOP_LINE_SOUTH_BOUND: f64 = ROAD_EDGE_START as f64;
+
+/// Stop line y-coordinate for northbound vehicles (Direction::South).
+/// The stop line is at the bottom edge of the intersection.
+pub const STOP_LINE_NORTH_BOUND: f64 = ROAD_EDGE_END as f64;
+
+/// Stop line x-coordinate for westbound vehicles (Direction::East).
+/// The stop line is at the right edge of the intersection.
+pub const STOP_LINE_WEST_BOUND: f64 = ROAD_EDGE_END as f64;
+
+/// Stop line x-coordinate for eastbound vehicles (Direction::West).
+/// The stop line is at the left edge of the intersection.
+pub const STOP_LINE_EAST_BOUND: f64 = ROAD_EDGE_START as f64;
+
+// ---------------------------------------------------------------------------
+// Intersection exit thresholds (f64)
+// ---------------------------------------------------------------------------
+// Once a vehicle's center passes these thresholds it has cleared the
+// intersection and transitions to the Exiting state.
+
+/// Southbound vehicles exit the intersection when their center y > this value.
+pub const EXIT_SOUTH_BOUND: f64 = ROAD_EDGE_END as f64;
+
+/// Northbound vehicles exit the intersection when their center y < this value.
+pub const EXIT_NORTH_BOUND: f64 = ROAD_EDGE_START as f64;
+
+/// Westbound vehicles exit the intersection when their center x < this value.
+pub const EXIT_WEST_BOUND: f64 = ROAD_EDGE_START as f64;
+
+/// Eastbound vehicles exit the intersection when their center x > this value.
+pub const EXIT_EAST_BOUND: f64 = ROAD_EDGE_END as f64;

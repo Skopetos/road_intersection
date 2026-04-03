@@ -220,6 +220,14 @@ impl TrafficController {
             light.state = self.phase.light_state_for(light.direction);
         }
     }
+
+    /// Query the current [`LightState`] for a given approach direction.
+    ///
+    /// This allows vehicles to check whether their light is red or green
+    /// without needing direct access to the traffic light slice.
+    pub fn light_state_for_direction(&self, direction: Direction) -> LightState {
+        self.phase.light_state_for(direction)
+    }
 }
 
 // ---------------------------------------------------------------------------

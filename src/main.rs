@@ -13,7 +13,7 @@ mod traffic_light;
 mod vehicle;
 
 use config::{
-    COLOR_GRASS, FRAME_DURATION_MS, SPAWN_NORTH, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
+    COLOR_GRASS, FRAME_DURATION_MS, SPAWN_WEST, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
 };
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
@@ -52,9 +52,11 @@ fn main() -> Result<(), String> {
     let mut traffic_lights = traffic_light::create_initial_lights();
     let mut light_controller = traffic_light::TrafficController::new();
 
-    // Spawn a single test vehicle heading south (coming from the north).
+    // Spawn a test vehicle heading east (coming from the west).
+    // Direction::West green phase doesn't come until ~10.5s into the cycle,
+    // so the vehicle will hit a red light and we can observe it stop and wait.
     let mut vehicles: Vec<Vehicle> = vec![
-        Vehicle::new(1, SPAWN_NORTH, Direction::North, Route::Straight),
+        Vehicle::new(1, SPAWN_WEST, Direction::West, Route::Straight),
     ];
 
     // -----------------------------------------------------------------------
@@ -93,9 +95,10 @@ fn main() -> Result<(), String> {
         light_controller.update(delta_time);
         light_controller.apply(&mut traffic_lights);
 
-        // Update all vehicle positions.
+        // Update all vehicle positions, passing the relevant traffic light state.
         for vehicle in &mut vehicles {
-            vehicle.update(delta_time);
+            let light = light_controller.light_state_for_direction(vehicle.direction);
+            vehicle.update(delta_time, light);
         }
 
         // --- Render --------------------------------------------------------

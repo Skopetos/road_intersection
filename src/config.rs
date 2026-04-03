@@ -131,9 +131,23 @@ pub const COLOR_GREEN_DIM: (u8, u8, u8) = (0, 80, 0);
 // Traffic light timing
 // ---------------------------------------------------------------------------
 
-/// Duration in seconds that each direction's green phase lasts.
-/// Only one direction gets green at a time to prevent turning conflicts.
+/// Default duration in seconds for a green phase when no queue data is
+/// available. Retained as a fallback; the congestion-aware algorithm uses
+/// `MIN_GREEN_DURATION`, `MAX_GREEN_DURATION`, and `GREEN_PER_VEHICLE`.
 pub const GREEN_DURATION: f64 = 3.0;
+
+/// Minimum green time in seconds for any direction, even if no vehicles are
+/// waiting. Prevents the phase from being skipped entirely.
+pub const MIN_GREEN_DURATION: f64 = 1.0;
+
+/// Maximum green time in seconds for any direction. Caps the benefit of
+/// congestion so that no single direction starves the others indefinitely.
+pub const MAX_GREEN_DURATION: f64 = 8.0;
+
+/// Extra green seconds granted per waiting vehicle in the direction that is
+/// about to receive green. Combined with `MIN_GREEN_DURATION` and capped at
+/// `MAX_GREEN_DURATION`.
+pub const GREEN_PER_VEHICLE: f64 = 0.5;
 
 /// Duration in seconds of the all-red safety phase between green phases.
 /// All lights show red during this window to allow the intersection to clear.

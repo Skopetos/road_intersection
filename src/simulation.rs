@@ -17,7 +17,7 @@
 //! react to the leader's updated position.
 
 use crate::config::{DESPAWN_MARGIN, SAFETY_GAP, VEHICLE_SPEED, WINDOW_HEIGHT, WINDOW_WIDTH};
-use crate::traffic_light::{Direction, LightState, TrafficController, TrafficLight};
+use crate::traffic_light::{Direction, LightState, QueueCounts, TrafficController, TrafficLight};
 use crate::vehicle::{Vehicle, VehicleState};
 
 /// Advance the entire simulation by `dt` seconds.
@@ -44,8 +44,9 @@ pub fn tick(
     traffic_lights: &mut [TrafficLight],
     dt: f64,
 ) -> usize {
-    // --- 1. Advance traffic lights ----------------------------------------
-    light_controller.update(dt);
+    // --- 1. Advance traffic lights (congestion-aware) ----------------------
+    let queues = count_waiting_vehicles(vehicles);
+    light_controller.update_with_queues(dt, &queues);
     light_controller.apply(traffic_lights);
 
     // --- 2. Sort vehicles front-to-back per lane --------------------------
@@ -105,6 +106,27 @@ fn despawn_exited(vehicles: &mut Vec<Vehicle>) -> usize {
     });
 
     before - vehicles.len()
+}
+
+/// Count the number of vehicles in the `Approaching` or `Waiting` state for
+/// each direction. These are the vehicles that are queued up and will benefit
+/// from a longer green phase.
+///
+/// Vehicles that are `InIntersection` or `Exiting` are excluded because they
+/// are already committed to crossing and do not contribute to queue pressure.
+fn count_waiting_vehicles(vehicles: &[Vehicle]) -> QueueCounts {
+    let mut counts = QueueCounts::default();
+    for v in vehicles {
+        if v.state == VehicleState::Approaching || v.state == VehicleState::Waiting {
+            match v.direction {
+                Direction::North => counts.north += 1,
+                Direction::South => counts.south += 1,
+                Direction::East => counts.east += 1,
+                Direction::West => counts.west += 1,
+            }
+        }
+    }
+    counts
 }
 
 /// Sort the vehicle vec so that within each direction group, the vehicle
@@ -312,8 +334,12 @@ mod tests {
             LightState::Red,
         );
 
-        // Run many frames so vehicles reach the stop line and queue up.
-        for _ in 0..600 {
+        // Run enough frames for vehicles to reach the stop line and queue up,
+        // but not so many that the congestion-aware cycle rotates back to
+        // NorthGreen (which would let the vehicles proceed on green).
+        // 300 frames × 0.016s = 4.8s, well within the ~7.5s before NorthGreen
+        // comes back around.
+        for _ in 0..300 {
             tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
         }
 

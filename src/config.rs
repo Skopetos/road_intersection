@@ -126,3 +126,15 @@ pub const COLOR_GREEN_BRIGHT: (u8, u8, u8) = (0, 255, 0);
 
 /// Dim green — inactive green signal.
 pub const COLOR_GREEN_DIM: (u8, u8, u8) = (0, 80, 0);
+
+// ---------------------------------------------------------------------------
+// Traffic light timing
+// ---------------------------------------------------------------------------
+
+/// Duration in seconds that each direction's green phase lasts.
+/// Only one direction gets green at a time to prevent turning conflicts.
+pub const GREEN_DURATION: f64 = 3.0;
+
+/// Duration in seconds of the all-red safety phase between green phases.
+/// All lights show red during this window to allow the intersection to clear.
+pub const ALL_RED_DURATION: f64 = 0.5;

@@ -45,8 +45,9 @@ fn main() -> Result<(), String> {
     // -----------------------------------------------------------------------
     let grass_color = Color::RGB(COLOR_GRASS.0, COLOR_GRASS.1, COLOR_GRASS.2);
 
-    // Create the four traffic lights (NS green, EW red).
-    let traffic_lights = traffic_light::create_initial_lights();
+    // Create the four traffic lights (NS green, EW red) and their controller.
+    let mut traffic_lights = traffic_light::create_initial_lights();
+    let mut light_controller = traffic_light::TrafficController::new();
 
     // -----------------------------------------------------------------------
     // 3. Game loop
@@ -59,7 +60,7 @@ fn main() -> Result<(), String> {
     while running {
         // --- Delta time ----------------------------------------------------
         let now = Instant::now();
-        let _delta_time = now.duration_since(last_frame_time).as_secs_f64();
+        let delta_time = now.duration_since(last_frame_time).as_secs_f64();
         last_frame_time = now;
 
         // --- Event handling ------------------------------------------------
@@ -79,6 +80,10 @@ fn main() -> Result<(), String> {
                 _ => {}
             }
         }
+
+        // --- Update simulation state ------------------------------------------
+        light_controller.update(delta_time);
+        light_controller.apply(&mut traffic_lights);
 
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).

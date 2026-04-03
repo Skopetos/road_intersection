@@ -84,3 +84,45 @@ pub const EDGE_LINE_THICKNESS: u32 = 2;
 
 /// Thickness of the white stop lines at intersection entries (pixels).
 pub const STOP_LINE_THICKNESS: u32 = 4;
+
+// ---------------------------------------------------------------------------
+// Traffic light geometry
+// ---------------------------------------------------------------------------
+
+/// Size of a traffic light housing along its long axis (pixels).
+/// Holds two circles (red + green) with padding.
+pub const LIGHT_LONG: u32 = 50;
+
+/// Size of a traffic light housing along its short axis (pixels).
+pub const LIGHT_SHORT: u32 = 24;
+
+/// Radius of each indicator circle inside the traffic light (pixels).
+pub const LIGHT_CIRCLE_RADIUS: i32 = 8;
+
+/// Offset from the start of the housing (along the long axis) to the first circle center.
+pub const LIGHT_CIRCLE_OFFSET_1: i32 = 14;
+
+/// Offset from the start of the housing (along the long axis) to the second circle center.
+pub const LIGHT_CIRCLE_OFFSET_2: i32 = 36;
+
+/// Gap between the traffic light housing and the road edge (pixels).
+pub const LIGHT_MARGIN: i32 = 6;
+
+// ---------------------------------------------------------------------------
+// Traffic light colors
+// ---------------------------------------------------------------------------
+
+/// Dark housing rectangle background for the traffic light.
+pub const COLOR_LIGHT_HOUSING: (u8, u8, u8) = (30, 30, 30);
+
+/// Bright red — active red signal.
+pub const COLOR_RED_BRIGHT: (u8, u8, u8) = (255, 0, 0);
+
+/// Dim red — inactive red signal.
+pub const COLOR_RED_DIM: (u8, u8, u8) = (80, 0, 0);
+
+/// Bright green — active green signal.
+pub const COLOR_GREEN_BRIGHT: (u8, u8, u8) = (0, 255, 0);
+
+/// Dim green — inactive green signal.
+pub const COLOR_GREEN_DIM: (u8, u8, u8) = (0, 80, 0);

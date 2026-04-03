@@ -9,6 +9,7 @@
 mod config;
 mod renderer;
 mod road;
+mod traffic_light;
 
 use config::{
     COLOR_GRASS, FRAME_DURATION_MS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
@@ -40,9 +41,12 @@ fn main() -> Result<(), String> {
     let mut event_pump = sdl_context.event_pump()?;
 
     // -----------------------------------------------------------------------
-    // 2. Prepare the grass background color
+    // 2. Initialize simulation state
     // -----------------------------------------------------------------------
     let grass_color = Color::RGB(COLOR_GRASS.0, COLOR_GRASS.1, COLOR_GRASS.2);
+
+    // Create the four traffic lights (NS green, EW red).
+    let traffic_lights = traffic_light::create_initial_lights();
 
     // -----------------------------------------------------------------------
     // 3. Game loop
@@ -81,8 +85,8 @@ fn main() -> Result<(), String> {
         canvas.set_draw_color(grass_color);
         canvas.clear();
 
-        // Draw the road layout (surfaces, markings, stop lines).
-        renderer::draw(&mut canvas)?;
+        // Draw the road layout and traffic lights.
+        renderer::draw(&mut canvas, &traffic_lights)?;
 
         // Present the back-buffer to the screen.
         canvas.present();

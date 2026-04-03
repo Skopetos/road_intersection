@@ -19,17 +19,26 @@ use crate::config::{
     COLOR_GREEN_BRIGHT, COLOR_GREEN_DIM, COLOR_LIGHT_HOUSING, COLOR_RED_BRIGHT,
     COLOR_RED_DIM, LIGHT_CIRCLE_OFFSET_1, LIGHT_CIRCLE_OFFSET_2, LIGHT_CIRCLE_RADIUS,
     LIGHT_LONG, LIGHT_MARGIN, LIGHT_SHORT, ROAD_EDGE_END, ROAD_EDGE_START,
+    VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH,
 };
 use crate::road;
 use crate::traffic_light::{Direction, LightState, TrafficLight};
+use crate::vehicle::Vehicle;
 
 /// Render the entire scene onto the canvas.
 ///
 /// The canvas is expected to have already been cleared to the grass
 /// background color before this function is called.
-pub fn draw(canvas: &mut Canvas<Window>, lights: &[TrafficLight]) -> Result<(), String> {
+///
+/// Layer order: roads -> traffic lights -> vehicles.
+pub fn draw(
+    canvas: &mut Canvas<Window>,
+    lights: &[TrafficLight],
+    vehicles: &[Vehicle],
+) -> Result<(), String> {
     road::draw_roads(canvas)?;
     draw_traffic_lights(canvas, lights)?;
+    draw_vehicles(canvas, vehicles)?;
     Ok(())
 }
 
@@ -148,6 +157,44 @@ fn draw_single_light(canvas: &mut Canvas<Window>, light: &TrafficLight) -> Resul
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Vehicles
+// ---------------------------------------------------------------------------
+
+/// Draw all vehicles onto the canvas.
+///
+/// Each vehicle is rendered as a colored rectangle whose dimensions depend on
+/// its travel direction: taller for north/south-bound, wider for east/west-bound.
+/// The rectangle is centered on the vehicle's `pos`.
+fn draw_vehicles(canvas: &mut Canvas<Window>, vehicles: &[Vehicle]) -> Result<(), String> {
+    for vehicle in vehicles {
+        draw_single_vehicle(canvas, vehicle)?;
+    }
+    Ok(())
+}
+
+/// Draw a single vehicle as a colored rectangle centered on its position.
+fn draw_single_vehicle(canvas: &mut Canvas<Window>, vehicle: &Vehicle) -> Result<(), String> {
+    let (width, height) = match vehicle.direction {
+        Direction::North | Direction::South => (VEHICLE_NS_WIDTH, VEHICLE_NS_HEIGHT),
+        Direction::East | Direction::West => (VEHICLE_EW_WIDTH, VEHICLE_EW_HEIGHT),
+    };
+
+    // Convert center position to top-left corner for the SDL2 Rect.
+    let x = vehicle.pos.0 as i32 - (width as i32 / 2);
+    let y = vehicle.pos.1 as i32 - (height as i32 / 2);
+
+    let color = Color::RGB(vehicle.color.0, vehicle.color.1, vehicle.color.2);
+    canvas.set_draw_color(color);
+    canvas.fill_rect(Rect::new(x, y, width, height))?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Circle helper
+// ---------------------------------------------------------------------------
 
 /// Draw a filled circle using the midpoint circle scan-line approach.
 ///

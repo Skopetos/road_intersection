@@ -138,3 +138,58 @@ pub const GREEN_DURATION: f64 = 3.0;
 /// Duration in seconds of the all-red safety phase between green phases.
 /// All lights show red during this window to allow the intersection to clear.
 pub const ALL_RED_DURATION: f64 = 0.5;
+
+// ---------------------------------------------------------------------------
+// Vehicle geometry
+// ---------------------------------------------------------------------------
+
+/// Width of a north/south-bound vehicle in pixels (narrower dimension).
+pub const VEHICLE_NS_WIDTH: u32 = 20;
+
+/// Height of a north/south-bound vehicle in pixels (longer dimension, along travel axis).
+pub const VEHICLE_NS_HEIGHT: u32 = 40;
+
+/// Width of an east/west-bound vehicle in pixels (longer dimension, along travel axis).
+pub const VEHICLE_EW_WIDTH: u32 = 40;
+
+/// Height of an east/west-bound vehicle in pixels (narrower dimension).
+pub const VEHICLE_EW_HEIGHT: u32 = 20;
+
+/// Default vehicle speed in pixels per second.
+pub const VEHICLE_SPEED: f64 = 150.0;
+
+// ---------------------------------------------------------------------------
+// Vehicle spawn points (center positions for each approach direction)
+// ---------------------------------------------------------------------------
+
+/// Spawn position for a vehicle coming from the north (heading south).
+/// Centered in the southbound lane (x = 540..600), just above the visible window.
+pub const SPAWN_NORTH: (f64, f64) = (570.0, -20.0);
+
+/// Spawn position for a vehicle coming from the south (heading north).
+/// Centered in the northbound lane (x = 600..660), just below the visible window.
+#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
+pub const SPAWN_SOUTH: (f64, f64) = (630.0, 1220.0);
+
+/// Spawn position for a vehicle coming from the east (heading west).
+/// Centered in the westbound lane (y = 540..600), just right of the visible window.
+#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
+pub const SPAWN_EAST: (f64, f64) = (1220.0, 570.0);
+
+/// Spawn position for a vehicle coming from the west (heading east).
+/// Centered in the eastbound lane (y = 600..660), just left of the visible window.
+#[allow(dead_code)] // Used in Task 7 (keyboard-controlled spawning).
+pub const SPAWN_WEST: (f64, f64) = (-20.0, 630.0);
+
+// ---------------------------------------------------------------------------
+// Route colors (RGB)
+// ---------------------------------------------------------------------------
+
+/// Color for vehicles following a straight route — White.
+pub const COLOR_ROUTE_STRAIGHT: (u8, u8, u8) = (255, 255, 255);
+
+/// Color for vehicles turning left — Cornflower Blue.
+pub const COLOR_ROUTE_LEFT: (u8, u8, u8) = (100, 149, 237);
+
+/// Color for vehicles turning right — Yellow / Gold.
+pub const COLOR_ROUTE_RIGHT: (u8, u8, u8) = (255, 215, 0);

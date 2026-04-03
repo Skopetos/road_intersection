@@ -10,14 +10,17 @@ mod config;
 mod renderer;
 mod road;
 mod traffic_light;
+mod vehicle;
 
 use config::{
-    COLOR_GRASS, FRAME_DURATION_MS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
+    COLOR_GRASS, FRAME_DURATION_MS, SPAWN_NORTH, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
 };
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::pixels::Color;
 use std::time::Instant;
+use traffic_light::Direction;
+use vehicle::{Route, Vehicle};
 
 fn main() -> Result<(), String> {
     // -----------------------------------------------------------------------
@@ -48,6 +51,11 @@ fn main() -> Result<(), String> {
     // Create the four traffic lights (NS green, EW red) and their controller.
     let mut traffic_lights = traffic_light::create_initial_lights();
     let mut light_controller = traffic_light::TrafficController::new();
+
+    // Spawn a single test vehicle heading south (coming from the north).
+    let mut vehicles: Vec<Vehicle> = vec![
+        Vehicle::new(1, SPAWN_NORTH, Direction::North, Route::Straight),
+    ];
 
     // -----------------------------------------------------------------------
     // 3. Game loop
@@ -85,13 +93,18 @@ fn main() -> Result<(), String> {
         light_controller.update(delta_time);
         light_controller.apply(&mut traffic_lights);
 
+        // Update all vehicle positions.
+        for vehicle in &mut vehicles {
+            vehicle.update(delta_time);
+        }
+
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).
         canvas.set_draw_color(grass_color);
         canvas.clear();
 
-        // Draw the road layout and traffic lights.
-        renderer::draw(&mut canvas, &traffic_lights)?;
+        // Draw the road layout, traffic lights, and vehicles.
+        renderer::draw(&mut canvas, &traffic_lights, &vehicles)?;
 
         // Present the back-buffer to the screen.
         canvas.present();

@@ -7,6 +7,8 @@
 //!   4. Shut down cleanly on `Esc` or window-close.
 
 mod config;
+mod renderer;
+mod road;
 
 use config::{
     COLOR_GRASS, FRAME_DURATION_MS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
@@ -78,6 +80,9 @@ fn main() -> Result<(), String> {
         // Clear the entire canvas to dark green (grass).
         canvas.set_draw_color(grass_color);
         canvas.clear();
+
+        // Draw the road layout (surfaces, markings, stop lines).
+        renderer::draw(&mut canvas)?;
 
         // Present the back-buffer to the screen.
         canvas.present();

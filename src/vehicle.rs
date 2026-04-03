@@ -6,14 +6,14 @@
 //! through the intersection lifecycle.
 //!
 //! State machine:
-//!   `Approaching` → vehicle moves toward the stop line, checking the traffic light.
-//!     - Red light at stop line → transition to `Waiting` (velocity = 0).
-//!     - Green light at stop line → transition to `InIntersection` (keep moving).
-//!   `Waiting` → vehicle is stopped at the stop line.
-//!     - Light turns green → transition to `InIntersection` (restore velocity).
-//!   `InIntersection` → vehicle is crossing through the intersection.
-//!     - Past the far edge → transition to `Exiting`.
-//!   `Exiting` → vehicle has cleared the intersection and is leaving the screen.
+//!   `Approaching` -> vehicle moves toward the stop line, checking the traffic light.
+//!     - Red light at stop line -> transition to `Waiting` (velocity = 0).
+//!     - Green light at stop line -> transition to `InIntersection` (keep moving).
+//!   `Waiting` -> vehicle is stopped at the stop line.
+//!     - Light turns green -> transition to `InIntersection` (restore velocity).
+//!   `InIntersection` -> vehicle is crossing through the intersection.
+//!     - Past the last waypoint -> transition to `Exiting`.
+//!   `Exiting` -> vehicle has cleared the intersection and is leaving the screen.
 
 use crate::config::{
     COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT, EXIT_EAST_BOUND, EXIT_NORTH_BOUND,
@@ -21,6 +21,7 @@ use crate::config::{
     STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND, VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH,
     VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH, VEHICLE_SPEED,
 };
+use crate::intersection;
 use crate::traffic_light::{Direction, LightState};
 
 // ---------------------------------------------------------------------------
@@ -78,32 +79,50 @@ pub enum VehicleState {
 /// The position `(pos.0, pos.1)` represents the center of the vehicle.
 /// Movement is determined by `direction` (which approach the vehicle came from)
 /// and `velocity` (pixels per second along the travel axis).
+///
+/// The `heading` field (radians) controls the rendered rotation of the vehicle
+/// rectangle. It is derived from the direction for straight segments and from
+/// the Bezier tangent while inside the intersection.
 #[derive(Debug, Clone)]
 pub struct Vehicle {
     /// Unique identifier for this vehicle.
-    #[allow(dead_code)] // Read in Task 8+ (following distance, collision avoidance).
+    #[allow(dead_code)]
     pub id: u64,
     /// Center position of the vehicle in pixel coordinates.
     pub pos: (f64, f64),
-    /// Speed in pixels per second along the travel axis. Always non-negative.
+    /// Speed in pixels per second. Always 0.0 (stopped) or VEHICLE_SPEED.
     pub velocity: f64,
-    /// The approach direction this vehicle came from.
+    /// The approach direction this vehicle came from (updated to exit direction after turn).
     pub direction: Direction,
     /// The route the vehicle will take through the intersection.
-    #[allow(dead_code)] // Read in Task 9 (turning logic).
+    #[allow(dead_code)]
     pub route: Route,
     /// RGB color derived from the route.
     pub color: (u8, u8, u8),
     /// Current lifecycle state.
     pub state: VehicleState,
+    /// Heading angle in radians. 0 = rightward (+x), PI/2 = downward (+y).
+    pub heading: f64,
+    /// Precomputed waypoints through the intersection.
+    pub path: Vec<(f64, f64)>,
+    /// Heading angle at each waypoint (from Bezier tangent).
+    pub path_headings: Vec<f64>,
+    /// Index of the next waypoint the vehicle is moving toward.
+    pub path_index: usize,
+    /// The direction the vehicle will travel after completing its path.
+    exit_direction: Direction,
 }
 
 impl Vehicle {
     /// Create a new vehicle with the given parameters.
     ///
     /// The color is automatically derived from the route. The vehicle starts
-    /// in the `Approaching` state at the default speed.
+    /// in the `Approaching` state at `VEHICLE_SPEED`. The intersection path
+    /// and headings are precomputed at construction time.
     pub fn new(id: u64, pos: (f64, f64), direction: Direction, route: Route) -> Self {
+        let (path, path_headings, exit_direction) =
+            intersection::compute_path(direction, route);
+        let heading = intersection::heading_for_direction(direction);
         Self {
             id,
             pos,
@@ -112,6 +131,11 @@ impl Vehicle {
             route,
             color: route.color(),
             state: VehicleState::Approaching,
+            heading,
+            path,
+            path_headings,
+            path_index: 0,
+            exit_direction,
         }
     }
 
@@ -128,7 +152,7 @@ impl Vehicle {
     }
 
     /// Return the half-width of this vehicle perpendicular to its travel axis.
-    #[allow(dead_code)] // Will be used in later tasks for collision detection.
+    #[allow(dead_code)]
     fn half_width(&self) -> f64 {
         match self.direction {
             Direction::North | Direction::South => VEHICLE_NS_WIDTH as f64 / 2.0,
@@ -137,55 +161,36 @@ impl Vehicle {
     }
 
     /// Return the position of this vehicle's **front edge** along the travel axis.
-    ///
-    /// "Front" means the edge facing the direction of travel:
-    /// - Southbound (Direction::North): larger y
-    /// - Northbound (Direction::South): smaller y
-    /// - Westbound  (Direction::East):  smaller x
-    /// - Eastbound  (Direction::West):  larger x
     pub fn front_position(&self) -> f64 {
         match self.direction {
-            Direction::North => self.pos.1 + self.half_length(), // southbound: front is at max y
-            Direction::South => self.pos.1 - self.half_length(), // northbound: front is at min y
-            Direction::East => self.pos.0 - self.half_length(),  // westbound: front is at min x
-            Direction::West => self.pos.0 + self.half_length(),  // eastbound: front is at max x
+            Direction::North => self.pos.1 + self.half_length(),
+            Direction::South => self.pos.1 - self.half_length(),
+            Direction::East => self.pos.0 - self.half_length(),
+            Direction::West => self.pos.0 + self.half_length(),
         }
     }
 
     /// Return the position of this vehicle's **back edge** along the travel axis.
-    ///
-    /// "Back" means the trailing edge, opposite to the direction of travel.
     pub fn back_position(&self) -> f64 {
         match self.direction {
-            Direction::North => self.pos.1 - self.half_length(), // southbound: back is at min y
-            Direction::South => self.pos.1 + self.half_length(), // northbound: back is at max y
-            Direction::East => self.pos.0 + self.half_length(), // westbound: back is at min x (back at max x)
-            Direction::West => self.pos.0 - self.half_length(), // eastbound: back is at min x
+            Direction::North => self.pos.1 - self.half_length(),
+            Direction::South => self.pos.1 + self.half_length(),
+            Direction::East => self.pos.0 + self.half_length(),
+            Direction::West => self.pos.0 - self.half_length(),
         }
     }
 
     /// Compute the stop position (vehicle center) for the given direction.
-    ///
-    /// The stop line marks where the vehicle's **front edge** must rest.
-    /// Since `pos` is the vehicle center, we offset by half the vehicle length
-    /// so the front edge aligns with the stop line.
     fn stop_center_position(direction: Direction) -> f64 {
         match direction {
-            // Southbound: front edge at y = STOP_LINE_SOUTH_BOUND, center is half-height above.
             Direction::North => STOP_LINE_SOUTH_BOUND - (VEHICLE_NS_HEIGHT as f64 / 2.0),
-            // Northbound: front edge at y = STOP_LINE_NORTH_BOUND, center is half-height below.
             Direction::South => STOP_LINE_NORTH_BOUND + (VEHICLE_NS_HEIGHT as f64 / 2.0),
-            // Westbound: front edge at x = STOP_LINE_WEST_BOUND, center is half-width to the right.
             Direction::East => STOP_LINE_WEST_BOUND + (VEHICLE_EW_WIDTH as f64 / 2.0),
-            // Eastbound: front edge at x = STOP_LINE_EAST_BOUND, center is half-width to the left.
             Direction::West => STOP_LINE_EAST_BOUND - (VEHICLE_EW_WIDTH as f64 / 2.0),
         }
     }
 
     /// Return `true` if the vehicle has reached or passed the stop line.
-    ///
-    /// Comparison direction depends on the approach: southbound vehicles
-    /// increase y, northbound decrease y, etc.
     fn has_reached_stop_line(&self) -> bool {
         let stop = Self::stop_center_position(self.direction);
         match self.direction {
@@ -196,8 +201,8 @@ impl Vehicle {
         }
     }
 
-    /// Return `true` if the vehicle has crossed completely through the
-    /// intersection (past the far edge).
+    /// Return `true` if the vehicle has crossed completely through the intersection.
+    #[allow(dead_code)]
     fn has_exited_intersection(&self) -> bool {
         match self.direction {
             Direction::North => self.pos.1 >= EXIT_SOUTH_BOUND,
@@ -229,11 +234,57 @@ impl Vehicle {
         }
     }
 
+    /// Move the vehicle along its precomputed waypoint path through the
+    /// intersection, updating heading from the Bezier tangent at each waypoint.
+    fn follow_path(&mut self, dt: f64) {
+        let mut remaining_distance = self.velocity * dt;
+
+        while remaining_distance > 0.0 {
+            if self.path_index >= self.path.len() {
+                // All waypoints consumed — switch to exit direction.
+                self.direction = self.exit_direction;
+                self.heading = intersection::heading_for_direction(self.exit_direction);
+                self.state = VehicleState::Exiting;
+                let leftover_dt = remaining_distance / self.velocity;
+                self.advance(leftover_dt);
+                return;
+            }
+
+            let target = self.path[self.path_index];
+            let dx = target.0 - self.pos.0;
+            let dy = target.1 - self.pos.1;
+            let dist_to_target = (dx * dx + dy * dy).sqrt();
+
+            // Guard against zero-distance waypoints (floating point edge case).
+            if dist_to_target < f64::EPSILON {
+                if self.path_index < self.path_headings.len() {
+                    self.heading = self.path_headings[self.path_index];
+                }
+                self.path_index += 1;
+                continue;
+            }
+
+            if remaining_distance >= dist_to_target {
+                // We can reach this waypoint — snap to it and deduct the distance.
+                self.pos = target;
+                if self.path_index < self.path_headings.len() {
+                    self.heading = self.path_headings[self.path_index];
+                }
+                remaining_distance -= dist_to_target;
+                self.path_index += 1;
+            } else {
+                // Move toward the waypoint but don't reach it yet.
+                let ratio = remaining_distance / dist_to_target;
+                self.pos.0 += dx * ratio;
+                self.pos.1 += dy * ratio;
+                // Interpolate heading from movement direction.
+                self.heading = dy.atan2(dx);
+                remaining_distance = 0.0;
+            }
+        }
+    }
+
     /// Advance the vehicle by `dt` seconds, obeying the given traffic light state.
-    ///
-    /// The `light` parameter is the current [`LightState`] for this vehicle's
-    /// approach direction. The vehicle uses its internal state machine to decide
-    /// whether to move, stop, or resume.
     pub fn update(&mut self, dt: f64, light: LightState) {
         match self.state {
             VehicleState::Approaching => {
@@ -242,13 +293,11 @@ impl Vehicle {
                 if self.has_reached_stop_line() {
                     match light {
                         LightState::Red => {
-                            // Stop at the stop line and wait.
                             self.clamp_to_stop_line();
                             self.velocity = 0.0;
                             self.state = VehicleState::Waiting;
                         }
                         LightState::Green => {
-                            // Proceed through the intersection without stopping.
                             self.state = VehicleState::InIntersection;
                         }
                     }
@@ -256,21 +305,14 @@ impl Vehicle {
             }
             VehicleState::Waiting => {
                 if light == LightState::Green {
-                    // Light turned green — resume movement.
                     self.velocity = VEHICLE_SPEED;
                     self.state = VehicleState::InIntersection;
                 }
-                // Otherwise remain stopped (velocity is already 0).
             }
             VehicleState::InIntersection => {
-                self.advance(dt);
-
-                if self.has_exited_intersection() {
-                    self.state = VehicleState::Exiting;
-                }
+                self.follow_path(dt);
             }
             VehicleState::Exiting => {
-                // Continue moving off-screen at full speed.
                 self.advance(dt);
             }
         }
@@ -333,13 +375,8 @@ mod tests {
 
     #[test]
     fn vehicle_stops_at_red_light() {
-        // Westbound vehicle (Direction::East) approaching the stop line.
-        // Place it close to the stop line so one large step reaches it.
         let mut v = Vehicle::new(5, SPAWN_EAST, Direction::East, Route::Straight);
 
-        // Drive toward the intersection under a red light.
-        // Distance from spawn (x=1220) to stop center (~680) is ~540px at 150 px/s.
-        // Need ~3.6 seconds. Use 250 frames at 0.016s = 4.0 seconds.
         for _ in 0..250 {
             v.update(0.016, LightState::Red);
         }
@@ -354,8 +391,6 @@ mod tests {
             "vehicle velocity should be zero while waiting"
         );
 
-        // The front edge should be at the stop line. For westbound (Direction::East),
-        // the front edge is at pos.x - half_width.
         let front_edge = v.pos.0 - (VEHICLE_EW_WIDTH as f64 / 2.0);
         assert!(
             (front_edge - STOP_LINE_WEST_BOUND).abs() < 1.0,
@@ -365,13 +400,11 @@ mod tests {
 
     #[test]
     fn vehicle_resumes_on_green() {
-        // Place a southbound vehicle right at the stop line, already waiting.
         let stop_y = Vehicle::stop_center_position(Direction::North);
         let mut v = Vehicle::new(6, (570.0, stop_y), Direction::North, Route::Straight);
         v.velocity = 0.0;
         v.state = VehicleState::Waiting;
 
-        // Signal turns green.
         v.update(0.016, LightState::Green);
 
         assert_eq!(
@@ -387,15 +420,12 @@ mod tests {
 
     #[test]
     fn vehicle_drives_through_on_green() {
-        // Southbound vehicle starting well before the stop line.
         let mut v = Vehicle::new(7, (570.0, 100.0), Direction::North, Route::Straight);
 
-        // Drive with green light — should pass through without stopping.
         for _ in 0..500 {
             v.update(0.016, LightState::Green);
         }
 
-        // Should have transitioned through InIntersection into Exiting.
         assert_eq!(
             v.state,
             VehicleState::Exiting,
@@ -405,15 +435,48 @@ mod tests {
 
     #[test]
     fn vehicle_transitions_to_exiting() {
-        // Place vehicle inside the intersection, heading south.
         let mut v = Vehicle::new(8, (570.0, 600.0), Direction::North, Route::Straight);
         v.state = VehicleState::InIntersection;
 
-        // Advance enough to cross the far edge.
         for _ in 0..100 {
             v.update(0.016, LightState::Green);
         }
 
         assert_eq!(v.state, VehicleState::Exiting);
+    }
+
+    #[test]
+    fn heading_is_set_on_construction() {
+        use std::f64::consts::PI;
+        let v = Vehicle::new(9, SPAWN_NORTH, Direction::North, Route::Straight);
+        assert!((v.heading - PI / 2.0).abs() < 0.01, "north heading should be PI/2");
+
+        let v = Vehicle::new(10, (630.0, 1000.0), Direction::South, Route::Straight);
+        assert!((v.heading - (-PI / 2.0)).abs() < 0.01, "south heading should be -PI/2");
+    }
+
+    #[test]
+    fn velocity_is_always_zero_or_vehicle_speed() {
+        // Drive a vehicle through a red->green cycle and verify velocity is
+        // only ever 0.0 or VEHICLE_SPEED.
+        let mut v = Vehicle::new(11, SPAWN_NORTH, Direction::North, Route::Straight);
+        for _ in 0..200 {
+            v.update(0.016, LightState::Red);
+            assert!(
+                (v.velocity - 0.0).abs() < f64::EPSILON
+                    || (v.velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
+                "velocity must be 0 or VEHICLE_SPEED, got {}",
+                v.velocity,
+            );
+        }
+        for _ in 0..200 {
+            v.update(0.016, LightState::Green);
+            assert!(
+                (v.velocity - 0.0).abs() < f64::EPSILON
+                    || (v.velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
+                "velocity must be 0 or VEHICLE_SPEED, got {}",
+                v.velocity,
+            );
+        }
     }
 }

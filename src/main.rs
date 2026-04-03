@@ -8,6 +8,7 @@
 
 mod config;
 mod input;
+mod intersection;
 mod renderer;
 mod road;
 mod simulation;

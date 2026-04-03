@@ -199,6 +199,36 @@ pub const SPAWN_SAFETY_DISTANCE: f64 = 80.0;
 pub const SAFETY_GAP: f64 = 60.0;
 
 // ---------------------------------------------------------------------------
+// Turn path geometry
+// ---------------------------------------------------------------------------
+
+/// Number of waypoints generated along each turn arc (or straight crossing)
+/// through the intersection. More points produce smoother visual curves.
+/// 20 points per quarter-circle arc is sufficient for a 120px intersection.
+pub const TURN_ARC_WAYPOINTS: usize = 20;
+
+/// Control point distance for right-turn Bezier curves (pixels).
+/// P1 is this far along the entry heading from P0; P2 is this far back
+/// along the exit heading from P3.
+pub const BEZIER_RIGHT_CONTROL_DIST: f64 = 25.0;
+
+/// Control point distance for left-turn Bezier curves (pixels).
+/// Wider curve needs a longer control arm to look natural.
+pub const BEZIER_LEFT_CONTROL_DIST: f64 = 50.0;
+
+// ---------------------------------------------------------------------------
+// Universal vehicle dimensions (heading-based rendering)
+// ---------------------------------------------------------------------------
+
+/// Length of every vehicle along its travel axis (pixels).
+/// Used by the rotated-rectangle renderer; replaces the old per-direction
+/// width/height pairs.
+pub const VEHICLE_LENGTH: f64 = 40.0;
+
+/// Width of every vehicle perpendicular to its travel axis (pixels).
+pub const VEHICLE_WIDTH: f64 = 20.0;
+
+// ---------------------------------------------------------------------------
 // Route colors (RGB)
 // ---------------------------------------------------------------------------
 
@@ -239,15 +269,22 @@ pub const STOP_LINE_EAST_BOUND: f64 = ROAD_EDGE_START as f64;
 // ---------------------------------------------------------------------------
 // Once a vehicle's center passes these thresholds it has cleared the
 // intersection and transitions to the Exiting state.
+// Note: with waypoint-based path following (Task 9+), these constants are
+// no longer used for state transitions. They are retained for potential use
+// by future tasks (e.g. collision zone checks in Task 10).
 
 /// Southbound vehicles exit the intersection when their center y > this value.
+#[allow(dead_code)]
 pub const EXIT_SOUTH_BOUND: f64 = ROAD_EDGE_END as f64;
 
 /// Northbound vehicles exit the intersection when their center y < this value.
+#[allow(dead_code)]
 pub const EXIT_NORTH_BOUND: f64 = ROAD_EDGE_START as f64;
 
 /// Westbound vehicles exit the intersection when their center x < this value.
+#[allow(dead_code)]
 pub const EXIT_WEST_BOUND: f64 = ROAD_EDGE_START as f64;
 
 /// Eastbound vehicles exit the intersection when their center x > this value.
+#[allow(dead_code)]
 pub const EXIT_EAST_BOUND: f64 = ROAD_EDGE_END as f64;

@@ -7,7 +7,7 @@
 //! ## Following distance
 //!
 //! Vehicles in the same lane must maintain a minimum edge-to-edge gap
-//! ([`SAFETY_GAP`](crate::config::SAFETY_GAP)). The gap is measured from the
+//! ([`SAFETY_GAP`]). The gap is measured from the
 //! trailing vehicle's front edge to the leading vehicle's back edge. When a
 //! trailing vehicle gets too close it stops (velocity = 0). When the gap opens
 //! up again it resumes at normal speed.

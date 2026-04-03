@@ -16,7 +16,9 @@
 //! vehicle decides first (it checks the traffic light), and trailing vehicles
 //! react to the leader's updated position.
 
-use crate::config::{DESPAWN_MARGIN, SAFETY_GAP, VEHICLE_SPEED, WINDOW_HEIGHT, WINDOW_WIDTH};
+use crate::config::{
+    DECELERATION_RATE, DESPAWN_MARGIN, SAFETY_GAP, VEHICLE_SPEED, WINDOW_HEIGHT, WINDOW_WIDTH,
+};
 use crate::traffic_light::{Direction, LightState, QueueCounts, TrafficController, TrafficLight};
 use crate::vehicle::{Vehicle, VehicleState};
 
@@ -188,10 +190,13 @@ fn find_vehicle_ahead_back_position(vehicles: &[Vehicle], i: usize) -> Option<f6
 
 /// Apply following-distance logic to a vehicle before its normal update.
 ///
-/// If the vehicle is too close to the vehicle ahead, it stops (velocity = 0).
-/// If the gap is sufficient and the vehicle would otherwise be moving, restore
-/// normal speed. Vehicles already in the intersection or exiting are exempt
-/// from following-distance constraints (they have committed to crossing).
+/// Instead of instantly snapping velocity, this sets the `target_velocity` so
+/// the vehicle smoothly decelerates when approaching a vehicle ahead and
+/// smoothly accelerates when the gap opens up. If the gap is critically small
+/// the vehicle is hard-stopped to prevent overlap.
+///
+/// Vehicles already in the intersection or exiting are exempt from
+/// following-distance constraints (they have committed to crossing).
 fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back: Option<f64>) {
     // Vehicles inside or past the intersection are not constrained by
     // following distance — they must keep moving to clear the intersection.
@@ -215,26 +220,51 @@ fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back
             Direction::West => ahead_back_pos - my_front,
         };
 
-        if gap < SAFETY_GAP {
-            // Too close — stop the vehicle.
+        if gap < SAFETY_GAP * 0.5 {
+            // Critically close — hard stop to prevent overlap.
             vehicle.velocity = 0.0;
+            vehicle.target_velocity = 0.0;
             return;
         }
+
+        // Compute the braking distance at the current velocity.
+        let brake_dist = vehicle.velocity * vehicle.velocity / (2.0 * DECELERATION_RATE);
+
+        // The effective distance we need to stop within is the gap minus the
+        // safety gap (we want to come to rest with SAFETY_GAP still remaining).
+        let stopping_room = gap - SAFETY_GAP;
+
+        if stopping_room <= 0.0 {
+            // Already within or at the safety gap — hard stop.
+            vehicle.velocity = 0.0;
+            vehicle.target_velocity = 0.0;
+            return;
+        }
+
+        if stopping_room <= brake_dist + 1.0 {
+            // Within braking distance of the safety gap — decelerate to zero.
+            vehicle.target_velocity = 0.0;
+            return;
+        }
+
+        // Sufficient gap — allow full speed (unless the traffic light logic
+        // in vehicle.update() overrides this).
     }
 
     // If we reach here the gap is sufficient (or there is no vehicle ahead).
-    // Restore speed if the vehicle was slowed by following distance.
-    // However, do NOT override a Waiting vehicle's velocity — the traffic
+    // Set target to full speed so the vehicle can accelerate back.
+    // However, do NOT override a Waiting vehicle's target — the traffic
     // light state machine handles that transition.
     if vehicle.state == VehicleState::Waiting {
-        // Only restore speed if the light is green; otherwise remain stopped.
         if light == LightState::Green {
-            vehicle.velocity = VEHICLE_SPEED;
+            vehicle.target_velocity = VEHICLE_SPEED;
         }
-    } else if vehicle.state == VehicleState::Approaching && vehicle.velocity == 0.0 {
-        // Vehicle was stopped by following distance (not by traffic light).
-        // Safe to resume since the gap has opened up.
-        vehicle.velocity = VEHICLE_SPEED;
+    } else if vehicle.state == VehicleState::Approaching
+        && vehicle.target_velocity < VEHICLE_SPEED
+    {
+        // Vehicle was slowed by following distance — gap has opened, allow
+        // it to accelerate back to full speed.
+        vehicle.target_velocity = VEHICLE_SPEED;
     }
 }
 
@@ -245,7 +275,7 @@ fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{SAFETY_GAP, SPAWN_NORTH, VEHICLE_NS_HEIGHT};
+    use crate::config::{SAFETY_GAP, SPAWN_NORTH, VEHICLE_NS_HEIGHT, VEHICLE_SPEED};
     use crate::traffic_light::LightState;
     use crate::vehicle::Route;
 
@@ -302,9 +332,16 @@ mod tests {
 
         apply_following_distance(&mut follower, LightState::Red, Some(ahead_back));
 
+        // With smooth deceleration, the velocity is not altered when the gap is
+        // sufficient — only target_velocity is set. The vehicle keeps its
+        // current velocity (VEHICLE_SPEED from construction).
         assert!(
             follower.velocity > 0.0,
-            "trailing vehicle should keep moving when gap >= SAFETY_GAP"
+            "trailing vehicle should keep its velocity when gap >= SAFETY_GAP"
+        );
+        assert!(
+            (follower.target_velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
+            "target_velocity should remain VEHICLE_SPEED when gap is sufficient"
         );
     }
 
@@ -337,9 +374,10 @@ mod tests {
         // Run enough frames for vehicles to reach the stop line and queue up,
         // but not so many that the congestion-aware cycle rotates back to
         // NorthGreen (which would let the vehicles proceed on green).
-        // 300 frames × 0.016s = 4.8s, well within the ~7.5s before NorthGreen
-        // comes back around.
-        for _ in 0..300 {
+        // With congestion-aware timing, empty directions get MIN_GREEN_DURATION
+        // (1.0s) each. The cycle through East+AllRed+South+AllRed+West+AllRed
+        // = 3×1.0 + 3×0.5 = 4.5s. Use 200 frames × 0.016s = 3.2s to stay safe.
+        for _ in 0..200 {
             tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
         }
 
@@ -448,17 +486,21 @@ mod tests {
         let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
         let mut follower = southbound_vehicle(2, 100.0);
 
-        // First: close gap → vehicle stops.
+        // First: close gap → vehicle hard-stops (gap < SAFETY_GAP).
         let close_back = 100.0 + half_len + (SAFETY_GAP / 2.0);
         apply_following_distance(&mut follower, LightState::Green, Some(close_back));
         assert!(follower.velocity.abs() < f64::EPSILON, "should stop");
+        assert!(
+            follower.target_velocity.abs() < f64::EPSILON,
+            "target should be zero when stopped by following distance"
+        );
 
-        // Second: gap opens → vehicle resumes.
+        // Second: gap opens → target velocity restored so vehicle can accelerate.
         let far_back = 100.0 + half_len + SAFETY_GAP + 50.0;
         apply_following_distance(&mut follower, LightState::Green, Some(far_back));
         assert!(
-            follower.velocity > 0.0,
-            "should resume when gap opens"
+            (follower.target_velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
+            "target_velocity should be restored when gap opens"
         );
     }
 }

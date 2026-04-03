@@ -423,9 +423,9 @@ mod tests {
             + ALL_RED_DURATION
             + 3.0 * (MIN_GREEN_DURATION + ALL_RED_DURATION);
         // Now we are at the start of the second NorthGreen with 8 vehicles.
-        // The congestion-aware duration = 2.0 + 8*0.5 = 6.0.
-        // Advance 5.0s — should still be in NorthGreen.
-        controller.update_with_queues(first_cycle + 5.0, &queues);
+        // The congestion-aware duration = MIN_GREEN + 8*0.5 = 1.0 + 4.0 = 5.0.
+        // Advance 4.5s — should still be in NorthGreen.
+        controller.update_with_queues(first_cycle + 4.5, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {
@@ -439,8 +439,8 @@ mod tests {
             }
         }
 
-        // Advance past the 6.0s green into AllRed1.
-        controller.update_with_queues(1.1, &queues);
+        // Advance past the 5.0s green into AllRed1.
+        controller.update_with_queues(0.6, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {

@@ -16,10 +16,10 @@
 //!   `Exiting` -> vehicle has cleared the intersection and is leaving the screen.
 
 use crate::config::{
-    COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT, EXIT_EAST_BOUND, EXIT_NORTH_BOUND,
-    EXIT_SOUTH_BOUND, EXIT_WEST_BOUND, STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND,
-    STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND, VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH,
-    VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH, VEHICLE_SPEED,
+    ACCELERATION_RATE, COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT,
+    DECELERATION_RATE, EXIT_EAST_BOUND, EXIT_NORTH_BOUND, EXIT_SOUTH_BOUND, EXIT_WEST_BOUND,
+    STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND, STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND,
+    VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH, VEHICLE_SPEED,
 };
 use crate::intersection;
 use crate::traffic_light::{Direction, LightState};
@@ -90,8 +90,12 @@ pub struct Vehicle {
     pub id: u64,
     /// Center position of the vehicle in pixel coordinates.
     pub pos: (f64, f64),
-    /// Speed in pixels per second. Always 0.0 (stopped) or VEHICLE_SPEED.
+    /// Current speed in pixels per second. Smoothly transitions between 0.0
+    /// and `VEHICLE_SPEED` via acceleration and deceleration.
     pub velocity: f64,
+    /// Desired speed in pixels per second. The vehicle accelerates or
+    /// decelerates toward this value each frame.
+    pub target_velocity: f64,
     /// The approach direction this vehicle came from (updated to exit direction after turn).
     pub direction: Direction,
     /// The route the vehicle will take through the intersection.
@@ -127,6 +131,7 @@ impl Vehicle {
             id,
             pos,
             velocity: VEHICLE_SPEED,
+            target_velocity: VEHICLE_SPEED,
             direction,
             route,
             color: route.color(),
@@ -223,6 +228,46 @@ impl Vehicle {
         }
     }
 
+    /// Compute the braking distance required to stop from the current velocity.
+    ///
+    /// Uses the kinematic formula: d = v² / (2 * a).
+    fn braking_distance(&self) -> f64 {
+        self.velocity * self.velocity / (2.0 * DECELERATION_RATE)
+    }
+
+    /// Return the signed distance from this vehicle's front edge to the stop
+    /// line. Positive means the stop line is still ahead; negative means it has
+    /// been passed.
+    ///
+    /// Because `stop_center_position` already accounts for the half-length
+    /// offset (it is the center position at which the front edge touches the
+    /// stop line), the distance from the front edge to the stop line is simply
+    /// the distance from the current center to `stop_center_position` along the
+    /// travel axis.
+    fn distance_to_stop_line(&self) -> f64 {
+        let stop_center = Self::stop_center_position(self.direction);
+        match self.direction {
+            // Southbound (increasing y): stop is ahead when stop_center > pos.y
+            Direction::North => stop_center - self.pos.1,
+            // Northbound (decreasing y): stop is ahead when pos.y > stop_center
+            Direction::South => self.pos.1 - stop_center,
+            // Westbound (decreasing x): stop is ahead when pos.x > stop_center
+            Direction::East => self.pos.0 - stop_center,
+            // Eastbound (increasing x): stop is ahead when stop_center > pos.x
+            Direction::West => stop_center - self.pos.0,
+        }
+    }
+
+    /// Smoothly adjust `velocity` toward `target_velocity` using the configured
+    /// acceleration and deceleration rates.
+    fn apply_smooth_velocity(&mut self, dt: f64) {
+        if self.velocity < self.target_velocity {
+            self.velocity = (self.velocity + ACCELERATION_RATE * dt).min(self.target_velocity);
+        } else if self.velocity > self.target_velocity {
+            self.velocity = (self.velocity - DECELERATION_RATE * dt).max(self.target_velocity);
+        }
+    }
+
     /// Move the vehicle along its travel axis by the current velocity.
     fn advance(&mut self, dt: f64) {
         let distance = self.velocity * dt;
@@ -285,19 +330,76 @@ impl Vehicle {
     }
 
     /// Advance the vehicle by `dt` seconds, obeying the given traffic light state.
+    ///
+    /// Vehicles smoothly decelerate when approaching a red light or a stopped
+    /// vehicle ahead, and smoothly accelerate when the light turns green or the
+    /// gap opens up. Vehicles inside the intersection or exiting always travel
+    /// at `VEHICLE_SPEED`.
     pub fn update(&mut self, dt: f64, light: LightState) {
         match self.state {
             VehicleState::Approaching => {
+                // Determine target velocity based on the traffic light.
+                // Following-distance targets are applied separately in
+                // `apply_following_distance` before this method is called.
+                if light == LightState::Red {
+                    let dist = self.distance_to_stop_line();
+                    let brake_dist = self.braking_distance();
+
+                    if dist <= 0.0 {
+                        // Already at or past the stop line — hard stop.
+                        self.velocity = 0.0;
+                        self.target_velocity = 0.0;
+                        self.clamp_to_stop_line();
+                        self.state = VehicleState::Waiting;
+                        return;
+                    }
+
+                    // If we decelerated to zero but stopped just short of the
+                    // stop line (due to discrete time steps), snap forward.
+                    // The threshold is generous enough to cover the overshoot
+                    // from discrete braking at any reasonable frame rate.
+                    if self.velocity < f64::EPSILON && dist < 5.0 {
+                        self.velocity = 0.0;
+                        self.target_velocity = 0.0;
+                        self.clamp_to_stop_line();
+                        self.state = VehicleState::Waiting;
+                        return;
+                    }
+
+                    if dist <= brake_dist + 1.0 {
+                        // Within braking distance — decelerate toward zero.
+                        self.target_velocity = 0.0;
+                    }
+                    // If further away than braking distance, keep current
+                    // target_velocity (which may have been set by following
+                    // distance logic).
+                } else {
+                    // Green light — target full speed (following distance may
+                    // override this, but that is applied before update).
+                    if self.target_velocity < VEHICLE_SPEED {
+                        self.target_velocity = VEHICLE_SPEED;
+                    }
+                }
+
+                // Smoothly adjust velocity toward target.
+                self.apply_smooth_velocity(dt);
+
+                // Move forward.
                 self.advance(dt);
 
+                // Check if we reached the stop line.
                 if self.has_reached_stop_line() {
                     match light {
                         LightState::Red => {
                             self.clamp_to_stop_line();
                             self.velocity = 0.0;
+                            self.target_velocity = 0.0;
                             self.state = VehicleState::Waiting;
                         }
                         LightState::Green => {
+                            // Ensure full speed when entering the intersection.
+                            self.velocity = self.velocity.max(VEHICLE_SPEED);
+                            self.target_velocity = VEHICLE_SPEED;
                             self.state = VehicleState::InIntersection;
                         }
                     }
@@ -305,14 +407,23 @@ impl Vehicle {
             }
             VehicleState::Waiting => {
                 if light == LightState::Green {
-                    self.velocity = VEHICLE_SPEED;
+                    self.target_velocity = VEHICLE_SPEED;
+                    // Apply one frame of acceleration so the vehicle starts
+                    // moving immediately rather than waiting a frame.
+                    self.apply_smooth_velocity(dt);
                     self.state = VehicleState::InIntersection;
                 }
             }
             VehicleState::InIntersection => {
+                // Always travel at full speed through the intersection.
+                self.velocity = VEHICLE_SPEED;
+                self.target_velocity = VEHICLE_SPEED;
                 self.follow_path(dt);
             }
             VehicleState::Exiting => {
+                // Always travel at full speed when exiting.
+                self.velocity = VEHICLE_SPEED;
+                self.target_velocity = VEHICLE_SPEED;
                 self.advance(dt);
             }
         }
@@ -403,6 +514,7 @@ mod tests {
         let stop_y = Vehicle::stop_center_position(Direction::North);
         let mut v = Vehicle::new(6, (570.0, stop_y), Direction::North, Route::Straight);
         v.velocity = 0.0;
+        v.target_velocity = 0.0;
         v.state = VehicleState::Waiting;
 
         v.update(0.016, LightState::Green);
@@ -456,25 +568,24 @@ mod tests {
     }
 
     #[test]
-    fn velocity_is_always_zero_or_vehicle_speed() {
+    fn velocity_stays_within_bounds() {
         // Drive a vehicle through a red->green cycle and verify velocity is
-        // only ever 0.0 or VEHICLE_SPEED.
+        // always between 0.0 and VEHICLE_SPEED (inclusive). With smooth
+        // deceleration, intermediate values are expected.
         let mut v = Vehicle::new(11, SPAWN_NORTH, Direction::North, Route::Straight);
         for _ in 0..200 {
             v.update(0.016, LightState::Red);
             assert!(
-                (v.velocity - 0.0).abs() < f64::EPSILON
-                    || (v.velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
-                "velocity must be 0 or VEHICLE_SPEED, got {}",
+                v.velocity >= -f64::EPSILON && v.velocity <= VEHICLE_SPEED + f64::EPSILON,
+                "velocity must be between 0 and VEHICLE_SPEED, got {}",
                 v.velocity,
             );
         }
         for _ in 0..200 {
             v.update(0.016, LightState::Green);
             assert!(
-                (v.velocity - 0.0).abs() < f64::EPSILON
-                    || (v.velocity - VEHICLE_SPEED).abs() < f64::EPSILON,
-                "velocity must be 0 or VEHICLE_SPEED, got {}",
+                v.velocity >= -f64::EPSILON && v.velocity <= VEHICLE_SPEED + f64::EPSILON,
+                "velocity must be between 0 and VEHICLE_SPEED, got {}",
                 v.velocity,
             );
         }

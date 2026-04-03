@@ -172,6 +172,16 @@ pub const VEHICLE_EW_HEIGHT: u32 = 20;
 /// Default vehicle speed in pixels per second.
 pub const VEHICLE_SPEED: f64 = 150.0;
 
+/// Deceleration rate in pixels per second squared.
+/// At 300.0 px/s², a vehicle travelling at `VEHICLE_SPEED` (150 px/s) comes to
+/// a full stop in 0.5 seconds.
+pub const DECELERATION_RATE: f64 = 300.0;
+
+/// Acceleration rate in pixels per second squared.
+/// At 200.0 px/s², a vehicle accelerates from rest to `VEHICLE_SPEED` (150 px/s)
+/// in 0.75 seconds.
+pub const ACCELERATION_RATE: f64 = 200.0;
+
 // ---------------------------------------------------------------------------
 // Vehicle spawn points (center positions for each approach direction)
 // ---------------------------------------------------------------------------

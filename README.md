@@ -1,129 +1,149 @@
-## road_intersection
+# Road Intersection Simulation
 
-### Objectives
+A real-time traffic intersection simulation built in Rust using SDL2. Two roads cross to form a four-way intersection where vehicles spawn via keyboard input, obey traffic lights, maintain safe distances, and follow assigned routes (straight, left turn, or right turn) through the intersection.
 
-Traffic, traffic, traffic...
+## Features
 
-You will need to solve the traffic problem in your capital city. Your objective will be to create a traffic control strategy, and visualize it with a simulation.
+- **Four-way intersection** with two crossing roads, one lane per direction
+- **Traffic lights** at each intersection entry with red/green signals
+- **One-at-a-time green cycle** — only one direction gets green at a time, eliminating turning conflicts
+- **Congestion-aware algorithm** — green duration scales dynamically with queue length (1s base + 0.5s per waiting vehicle, capped at 8s)
+- **Keyboard-controlled spawning** — arrow keys spawn vehicles from corresponding directions, with random route assignment
+- **Three route types** with color coding:
+  - White — straight through
+  - Cornflower Blue — left turn
+  - Yellow/Gold — right turn
+- **Cubic Bezier curve turning paths** for smooth, natural-looking vehicle trajectories
+- **Smooth heading rotation** derived from Bezier tangent vectors during turns
+- **Safe following distance** — vehicles queue orderly behind stopped vehicles with proper edge-to-edge gaps
+- **Smooth deceleration and acceleration** — vehicles brake gradually approaching red lights and accelerate smoothly on green
+- **Automatic despawn** — vehicles are removed from memory after exiting the screen
+- **Frame-rate independent** — all movement uses delta time at 60 FPS target
 
-It is up to you to decide which library and file system you want to use in order to create this simulation, but we recommend that you use the [sdl2](https://docs.rs/sdl2/0.34.3/sdl2/) library.
+## Requirements
 
-### Instructions
+- Rust (edition 2021)
+- SDL2 development libraries installed on your system
+- `rand` crate (included in dependencies)
 
-#### **Environment and Rules**
+### Installing SDL2
 
-You must create an environment which contains all the objects described in this section. You can display the objects in any way you wish.
-
-**1 Roads**
-
-You will create two roads which cross each other to create an intersection. Each road will have **one lane** in each direction.
-
-Traffic entering the intersection will be able to select a route by:
-
-- turning left
-- turning right
-- continuing on straight
-
-```console
-                        North
-                    |  ↓  |  ↑  |
-                    |  ↓  |  ↑  |
-                    |     |     |
-                    |     |     |
-                    |     |     |
-                    |     |     |
-     _______________|     |     |_______________
-     ← ←                                     ← ←
-East ---------------             --------------- West
-     → →                                     → →
-     _______________             _______________
-                    |     |     |
-                    |     |     |
-                    |     |     |
-                    |     |     |
-                    |     |     |
-                    |  ↓  |  ↑  |
-                    |  ↓  |  ↑  |
-                        South
+**Ubuntu/Debian:**
+```bash
+sudo apt install libsdl2-dev
 ```
 
-**2 Traffic lights**
-
-Traffic lights are signaling devices positioned at road intersections that follow a universal color code. We all know the normal colors for traffic lights, but for this exercise, your traffic lights will only have **red** and **green**.
-
-You will position those traffic lights at the point where each lane enters the intersection.
-
-You can implement any algorithm you choose to control the traffic lights system, but bear in mind that **traffic congestion should remain below the lane’s maximum capacity**.
-
-> **Dynamic Congestion Rule:**
-> The maximum allowed queue length for each lane is calculated based on the lane’s physical length, vehicle length, and safety gap between vehicles:
->
-> ```
-> capacity = floor(lane_length / (vehicle_length + safety_gap))
-> ```
->
-> Where:
->
-> - `lane_length`: Distance from the stop line to the vehicle spawn point
-> - `vehicle_length`: Approximate car length in simulation units (e.g., pixels or meters)
-> - `safety_gap`: Minimum safe distance between vehicles
->
-> If the number of vehicles in a lane reaches this capacity, the traffic light logic should adjust (e.g., extend green time for that lane) to prevent overflow.
-
-The primary function of your traffic light system is to avoid collisions between vehicles passing through the intersection, while dynamically adapting to congestion.
-
-**3. Vehicles**
-
-```
-  ______
- /|_||_\`.__
-=`-(_)--(_)-'
+**macOS (Homebrew):**
+```bash
+brew install sdl2
 ```
 
-The vehicles traveling through your capital city's new junction must follow these rules:
+**Arch Linux:**
+```bash
+sudo pacman -S sdl2
+```
 
-- Vehicles must be painted in a color which illustrates the route they will follow. The colors are up to you to decide, and your choices will need to be made available during the audit of the raid. For example, all cars which make a right turn could be painted yellow. It's really up to you though.
+## Building and Running
 
-- It is not possible for the vehicle to change its selected route.
+```bash
+cargo build --release
+cargo run --release
+```
 
-- Each vehicle must have a fixed velocity.
+## Controls
 
-- A safety distance from other vehicles must be maintained. If one vehicle stops, the following vehicle must also stop before it gets too close to the stationary vehicle in front.
+| Key | Action |
+|-----|--------|
+| `Up` | Spawn vehicle from south (heading north) |
+| `Down` | Spawn vehicle from north (heading south) |
+| `Left` | Spawn vehicle from east (heading west) |
+| `Right` | Spawn vehicle from west (heading east) |
+| `R` | Spawn vehicle from a random direction |
+| `Esc` | Quit the simulation |
 
-- Vehicles must stop if the traffic light is red and proceed otherwise.
+A cooldown (1 second) prevents spamming vehicles in the same lane. Spawning is also blocked if a vehicle is too close to the spawn point.
 
-- There are no other vehicle types with special privileges. You can consider that there are no emergency vehicles in your capital city.
+## Architecture
 
----
+The codebase follows a module-based architecture with clear separation of concerns:
 
-#### **Commands**
+```
+src/
+  main.rs           — entry point, SDL2 init, game loop
+  config.rs         — all constants (window, roads, vehicles, timing, colors)
+  road.rs           — road geometry and lane marking rendering
+  traffic_light.rs  — traffic light state machine, phase cycling, congestion algorithm
+  vehicle.rs        — vehicle struct, state machine, movement, Bezier path following
+  intersection.rs   — cubic Bezier path computation for all direction/route combinations
+  input.rs          — SDL2 event handling, spawn commands, cooldown enforcement
+  renderer.rs       — all SDL2 draw calls (roads, lights, rotated vehicles)
+  simulation.rs     — per-frame tick: following distance, vehicle updates, despawn
+```
 
-You will use your keyboard to spawn vehicles for your simulation. You will use the arrow keys to spawn a vehicle on the appropriate side of the road, and with a random route.
+### Game Loop
 
-- **`↑` Up:** moves towards the intersection **from the south.**
-- **`↓` Down:** moves towards the intersection **from the north.**
-- **`→` Right:** moves towards the intersection **from the west.**
-- **`←` Left:** moves towards the intersection **from the east.**
-- **`r`:** moves towards the intersection **from a random direction.**
-- **`Esc` Escape:** ends the simulation.
+Each frame follows this sequence:
 
-> It must not be possible to use the keyboard to spam the creation of vehicles; they must be created with a safe distance between them.
+1. **Input** — poll keyboard events, queue spawn commands
+2. **Spawn** — create vehicles from queued commands (respecting cooldown and clearance)
+3. **Simulate** — tick traffic lights, sort vehicles front-to-back, apply following distance, update positions
+4. **Despawn** — remove vehicles that have exited the screen
+5. **Render** — clear to grass, draw roads, traffic lights, vehicles
+6. **Frame cap** — sleep to maintain 60 FPS target
 
-> A safe distance is any distance which enables the vehicles to avoid crashing into each other.
+### Traffic Light Cycle
 
-### Example
+The intersection uses an eight-phase cycle with all-red safety windows:
 
-You can see an example for road_intersection [here](https://www.youtube.com/watch?v=6B0-ZBET6mo).
+```
+NorthGreen (dynamic) → AllRed (0.5s) → EastGreen (dynamic) → AllRed (0.5s) →
+SouthGreen (dynamic) → AllRed (0.5s) → WestGreen (dynamic) → AllRed (0.5s) → repeat
+```
 
-### Bonus
+Green duration adapts each cycle: `min(1.0 + 0.5 * queue_count, 8.0)` seconds.
 
-You can implement the following optional features:
+### Vehicle State Machine
 
-- Vehicle and traffic light animations, and image rendering. You can find some cool assets here:
-  - [limezu](https://limezu.itch.io/)
-  - [finalbossblue](http://finalbossblues.com/timefantasy/free-graphics/).
-  - [spriters-resource](https://www.spriters-resource.com/).
+```
+Approaching → (red light) → Waiting → (green light) → InIntersection → Exiting → Despawned
+                  (green light) ↗
+```
 
-### Notions
+- **Approaching**: moves toward stop line, decelerates smoothly if red
+- **Waiting**: stopped at stop line, resumes on green with smooth acceleration
+- **InIntersection**: follows precomputed Bezier waypoint path
+- **Exiting**: continues straight off-screen, removed after passing window bounds
 
-- https://docs.rs/sdl2/0.34.3/sdl2/
+### Turning Paths
+
+Vehicle turns use cubic Bezier curves with four control points:
+- **P0**: intersection entry point
+- **P1**: extends from entry along approach heading
+- **P2**: extends back from exit along exit heading
+- **P3**: intersection exit point
+
+Right turns use 25px control arms (tight curve), left turns use 50px (wider curve). The heading angle is derived from the Bezier tangent at each point, giving smooth rotation throughout the turn.
+
+## Configuration
+
+All constants are centralized in `src/config.rs`:
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| Window size | 1200x1200 | Simulation window dimensions |
+| Lane width | 60px | Width of each lane |
+| Vehicle speed | 150 px/s | Constant travel speed |
+| Deceleration | 300 px/s² | Braking rate |
+| Acceleration | 200 px/s² | Resume rate |
+| Safety gap | 60px | Minimum edge-to-edge following distance |
+| Spawn cooldown | 1.0s | Minimum time between spawns per lane |
+| Min green | 1.0s | Minimum green phase duration |
+| Max green | 8.0s | Maximum green phase duration |
+
+## Testing
+
+```bash
+cargo test
+```
+
+The project includes 51 unit tests covering traffic light cycling, vehicle movement, following distance, Bezier path computation, spawn clearance, despawn logic, and congestion-aware timing.

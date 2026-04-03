@@ -18,8 +18,8 @@
 use crate::config::{
     COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT, EXIT_EAST_BOUND, EXIT_NORTH_BOUND,
     EXIT_SOUTH_BOUND, EXIT_WEST_BOUND, STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND,
-    STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND, VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT,
-    VEHICLE_SPEED,
+    STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND, VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH,
+    VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH, VEHICLE_SPEED,
 };
 use crate::traffic_light::{Direction, LightState};
 
@@ -112,6 +112,55 @@ impl Vehicle {
             route,
             color: route.color(),
             state: VehicleState::Approaching,
+        }
+    }
+
+    /// Return the half-length of this vehicle along its travel axis.
+    ///
+    /// North/south-bound vehicles are taller (`VEHICLE_NS_HEIGHT`), so their
+    /// half-length is half the height. East/west-bound vehicles are wider
+    /// (`VEHICLE_EW_WIDTH`), so their half-length is half the width.
+    fn half_length(&self) -> f64 {
+        match self.direction {
+            Direction::North | Direction::South => VEHICLE_NS_HEIGHT as f64 / 2.0,
+            Direction::East | Direction::West => VEHICLE_EW_WIDTH as f64 / 2.0,
+        }
+    }
+
+    /// Return the half-width of this vehicle perpendicular to its travel axis.
+    #[allow(dead_code)] // Will be used in later tasks for collision detection.
+    fn half_width(&self) -> f64 {
+        match self.direction {
+            Direction::North | Direction::South => VEHICLE_NS_WIDTH as f64 / 2.0,
+            Direction::East | Direction::West => VEHICLE_EW_HEIGHT as f64 / 2.0,
+        }
+    }
+
+    /// Return the position of this vehicle's **front edge** along the travel axis.
+    ///
+    /// "Front" means the edge facing the direction of travel:
+    /// - Southbound (Direction::North): larger y
+    /// - Northbound (Direction::South): smaller y
+    /// - Westbound  (Direction::East):  smaller x
+    /// - Eastbound  (Direction::West):  larger x
+    pub fn front_position(&self) -> f64 {
+        match self.direction {
+            Direction::North => self.pos.1 + self.half_length(), // southbound: front is at max y
+            Direction::South => self.pos.1 - self.half_length(), // northbound: front is at min y
+            Direction::East => self.pos.0 - self.half_length(),  // westbound: front is at min x
+            Direction::West => self.pos.0 + self.half_length(),  // eastbound: front is at max x
+        }
+    }
+
+    /// Return the position of this vehicle's **back edge** along the travel axis.
+    ///
+    /// "Back" means the trailing edge, opposite to the direction of travel.
+    pub fn back_position(&self) -> f64 {
+        match self.direction {
+            Direction::North => self.pos.1 - self.half_length(), // southbound: back is at min y
+            Direction::South => self.pos.1 + self.half_length(), // northbound: back is at max y
+            Direction::East => self.pos.0 + self.half_length(), // westbound: back is at min x (back at max x)
+            Direction::West => self.pos.0 - self.half_length(), // eastbound: back is at min x
         }
     }
 

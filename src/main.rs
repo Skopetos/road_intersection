@@ -10,6 +10,7 @@ mod config;
 mod input;
 mod renderer;
 mod road;
+mod simulation;
 mod traffic_light;
 mod vehicle;
 
@@ -113,14 +114,14 @@ fn main() -> Result<(), String> {
         }
 
         // --- Update simulation state ---------------------------------------
-        light_controller.update(delta_time);
-        light_controller.apply(&mut traffic_lights);
-
-        // Update all vehicle positions, passing the relevant traffic light state.
-        for vehicle in &mut vehicles {
-            let light = light_controller.light_state_for_direction(vehicle.direction);
-            vehicle.update(delta_time, light);
-        }
+        // The simulation module handles traffic light cycling, following-distance
+        // checks, and per-vehicle state-machine updates in one coordinated step.
+        simulation::tick(
+            &mut vehicles[..],
+            &mut light_controller,
+            &mut traffic_lights,
+            delta_time,
+        );
 
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).

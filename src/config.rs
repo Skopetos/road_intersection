@@ -191,6 +191,13 @@ pub const SPAWN_COOLDOWN_SECS: f64 = 1.0;
 /// Prevents spawning on top of a slow-moving or recently spawned vehicle.
 pub const SPAWN_SAFETY_DISTANCE: f64 = 80.0;
 
+/// Minimum edge-to-edge gap in pixels between consecutive vehicles in the
+/// same lane. When the distance from the trailing vehicle's front edge to
+/// the leading vehicle's back edge drops below this value, the trailing
+/// vehicle stops to maintain a safe following distance.
+/// Set to 60.0 — enough for a visible gap between 40px-long vehicle rectangles.
+pub const SAFETY_GAP: f64 = 60.0;
+
 // ---------------------------------------------------------------------------
 // Route colors (RGB)
 // ---------------------------------------------------------------------------

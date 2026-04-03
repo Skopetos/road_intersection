@@ -1,0 +1,351 @@
+//! Per-frame simulation update logic.
+//!
+//! The [`tick`] function is the single entry point called each frame from the
+//! game loop. It advances traffic lights, sorts vehicles front-to-back within
+//! each lane, computes safe following distances, and then updates every vehicle.
+//!
+//! ## Following distance
+//!
+//! Vehicles in the same lane must maintain a minimum edge-to-edge gap
+//! ([`SAFETY_GAP`](crate::config::SAFETY_GAP)). The gap is measured from the
+//! trailing vehicle's front edge to the leading vehicle's back edge. When a
+//! trailing vehicle gets too close it stops (velocity = 0). When the gap opens
+//! up again it resumes at normal speed.
+//!
+//! Processing order matters: vehicles are sorted front-to-back so the leading
+//! vehicle decides first (it checks the traffic light), and trailing vehicles
+//! react to the leader's updated position.
+
+use crate::config::{SAFETY_GAP, VEHICLE_SPEED};
+use crate::traffic_light::{Direction, LightState, TrafficController, TrafficLight};
+use crate::vehicle::{Vehicle, VehicleState};
+
+/// Advance the entire simulation by `dt` seconds.
+///
+/// This function replaces the inline vehicle-update loop that previously lived
+/// in `main.rs`. It handles:
+///
+/// 1. Traffic light cycling (`controller.update` + `controller.apply`).
+/// 2. Sorting vehicles front-to-back per lane.
+/// 3. Following-distance checks (trailing vehicles stop when too close).
+/// 4. Individual vehicle updates (traffic-light obedience, movement).
+///
+/// # Arguments
+/// * `vehicles` - Mutable slice of all active vehicles in the simulation.
+/// * `light_controller` - The traffic controller managing signal phases.
+/// * `traffic_lights` - The four traffic light structs (updated in-place).
+/// * `dt` - Elapsed time in seconds since the previous frame.
+pub fn tick(
+    vehicles: &mut [Vehicle],
+    light_controller: &mut TrafficController,
+    traffic_lights: &mut [TrafficLight],
+    dt: f64,
+) {
+    // --- 1. Advance traffic lights ----------------------------------------
+    light_controller.update(dt);
+    light_controller.apply(traffic_lights);
+
+    // --- 2. Sort vehicles front-to-back per lane --------------------------
+    // We build an index list sorted so that, within each direction, the
+    // vehicle closest to the intersection (i.e. "in front") comes first.
+    // This lets us process leaders before followers.
+    sort_front_to_back(vehicles);
+
+    // --- 3 & 4. Update each vehicle, checking the one ahead ---------------
+    // Because we sorted front-to-back, when we process vehicle i the vehicle
+    // at index i-1 (if it shares the same direction) is the one directly
+    // ahead, and it has already been updated this frame.
+    //
+    // We iterate by index because we need to peek at the previous vehicle.
+    let len = vehicles.len();
+    for i in 0..len {
+        let light = light_controller.light_state_for_direction(vehicles[i].direction);
+
+        // Find the vehicle directly ahead in the same lane (if any).
+        // Because the vec is sorted front-to-back per direction, the vehicle
+        // ahead is the closest preceding index with the same direction.
+        let ahead_back_pos = find_vehicle_ahead_back_position(vehicles, i);
+
+        // Decide whether the trailing vehicle must stop for following distance.
+        apply_following_distance(&mut vehicles[i], light, ahead_back_pos);
+
+        // Run the normal per-vehicle state-machine update.
+        vehicles[i].update(dt, light);
+    }
+}
+
+/// Sort the vehicle vec so that within each direction group, the vehicle
+/// closest to the intersection (the "front" of the queue) comes first.
+///
+/// "Closest to the intersection" depends on direction:
+/// - Southbound (Direction::North): largest y first
+/// - Northbound (Direction::South): smallest y first
+/// - Westbound  (Direction::East):  smallest x first
+/// - Eastbound  (Direction::West):  largest x first
+fn sort_front_to_back(vehicles: &mut [Vehicle]) {
+    vehicles.sort_by(|a, b| {
+        // Primary sort: group by direction (deterministic ordering).
+        let dir_ord = direction_order(a.direction).cmp(&direction_order(b.direction));
+        if dir_ord != std::cmp::Ordering::Equal {
+            return dir_ord;
+        }
+        // Secondary sort: front-to-back within the same direction.
+        // "Front" = closer to / further into the intersection.
+        match a.direction {
+            // Southbound: higher y is further along → descending y
+            Direction::North => b.pos.1.partial_cmp(&a.pos.1).unwrap_or(std::cmp::Ordering::Equal),
+            // Northbound: lower y is further along → ascending y
+            Direction::South => a.pos.1.partial_cmp(&b.pos.1).unwrap_or(std::cmp::Ordering::Equal),
+            // Westbound: lower x is further along → ascending x
+            Direction::East => a.pos.0.partial_cmp(&b.pos.0).unwrap_or(std::cmp::Ordering::Equal),
+            // Eastbound: higher x is further along → descending x
+            Direction::West => b.pos.0.partial_cmp(&a.pos.0).unwrap_or(std::cmp::Ordering::Equal),
+        }
+    });
+}
+
+/// Map each direction to a stable integer for deterministic grouping in the sort.
+fn direction_order(dir: Direction) -> u8 {
+    match dir {
+        Direction::North => 0,
+        Direction::South => 1,
+        Direction::East => 2,
+        Direction::West => 3,
+    }
+}
+
+/// Scan backwards from index `i` to find the nearest vehicle ahead in the same
+/// lane. Returns the back-edge position of that vehicle (along the travel axis),
+/// or `None` if there is no vehicle ahead.
+///
+/// Because the vec is sorted front-to-back per direction, the vehicle ahead is
+/// the closest preceding index that shares the same direction.
+fn find_vehicle_ahead_back_position(vehicles: &[Vehicle], i: usize) -> Option<f64> {
+    let current_dir = vehicles[i].direction;
+    // Walk backwards; due to the sort, the first match is the vehicle directly ahead.
+    for j in (0..i).rev() {
+        if vehicles[j].direction == current_dir {
+            return Some(vehicles[j].back_position());
+        }
+    }
+    None
+}
+
+/// Apply following-distance logic to a vehicle before its normal update.
+///
+/// If the vehicle is too close to the vehicle ahead, it stops (velocity = 0).
+/// If the gap is sufficient and the vehicle would otherwise be moving, restore
+/// normal speed. Vehicles already in the intersection or exiting are exempt
+/// from following-distance constraints (they have committed to crossing).
+fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back: Option<f64>) {
+    // Vehicles inside or past the intersection are not constrained by
+    // following distance — they must keep moving to clear the intersection.
+    if vehicle.state == VehicleState::InIntersection || vehicle.state == VehicleState::Exiting {
+        return;
+    }
+
+    if let Some(ahead_back_pos) = ahead_back {
+        let my_front = vehicle.front_position();
+
+        // Compute edge-to-edge gap. The sign convention depends on direction:
+        // the gap is positive when there is space between them.
+        let gap = match vehicle.direction {
+            // Southbound: vehicle ahead has larger y; gap = ahead_back - my_front
+            Direction::North => ahead_back_pos - my_front,
+            // Northbound: vehicle ahead has smaller y; gap = my_front - ahead_back
+            Direction::South => my_front - ahead_back_pos,
+            // Westbound: vehicle ahead has smaller x; gap = my_front - ahead_back
+            Direction::East => my_front - ahead_back_pos,
+            // Eastbound: vehicle ahead has larger x; gap = ahead_back - my_front
+            Direction::West => ahead_back_pos - my_front,
+        };
+
+        if gap < SAFETY_GAP {
+            // Too close — stop the vehicle.
+            vehicle.velocity = 0.0;
+            return;
+        }
+    }
+
+    // If we reach here the gap is sufficient (or there is no vehicle ahead).
+    // Restore speed if the vehicle was slowed by following distance.
+    // However, do NOT override a Waiting vehicle's velocity — the traffic
+    // light state machine handles that transition.
+    if vehicle.state == VehicleState::Waiting {
+        // Only restore speed if the light is green; otherwise remain stopped.
+        if light == LightState::Green {
+            vehicle.velocity = VEHICLE_SPEED;
+        }
+    } else if vehicle.state == VehicleState::Approaching && vehicle.velocity == 0.0 {
+        // Vehicle was stopped by following distance (not by traffic light).
+        // Safe to resume since the gap has opened up.
+        vehicle.velocity = VEHICLE_SPEED;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{SAFETY_GAP, SPAWN_NORTH, VEHICLE_NS_HEIGHT};
+    use crate::traffic_light::LightState;
+    use crate::vehicle::Route;
+
+    /// Helper: create a southbound vehicle at the given y position.
+    fn southbound_vehicle(id: u64, y: f64) -> Vehicle {
+        Vehicle::new(id, (SPAWN_NORTH.0, y), Direction::North, Route::Straight)
+    }
+
+    #[test]
+    fn vehicles_sorted_front_to_back_southbound() {
+        let mut vehicles = vec![
+            southbound_vehicle(1, 100.0), // further from intersection
+            southbound_vehicle(2, 400.0), // closer to intersection
+            southbound_vehicle(3, 250.0), // middle
+        ];
+        sort_front_to_back(&mut vehicles);
+        // Southbound: higher y = further along = front of queue
+        assert_eq!(vehicles[0].id, 2); // y=400 first
+        assert_eq!(vehicles[1].id, 3); // y=250 second
+        assert_eq!(vehicles[2].id, 1); // y=100 last
+    }
+
+    #[test]
+    fn trailing_vehicle_stops_when_too_close() {
+        // Place two southbound vehicles with a gap smaller than SAFETY_GAP.
+        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let leader_y = 300.0;
+        let follower_y = leader_y - half_len - half_len - (SAFETY_GAP / 2.0);
+        // Edge-to-edge gap = leader_back - follower_front
+        //   leader_back  = leader_y - half_len
+        //   follower_front = follower_y + half_len
+        //   gap = (leader_y - half_len) - (follower_y + half_len) = SAFETY_GAP / 2.0
+
+        let mut follower = southbound_vehicle(2, follower_y);
+        let ahead_back = leader_y - half_len;
+
+        apply_following_distance(&mut follower, LightState::Red, Some(ahead_back));
+
+        assert!(
+            follower.velocity.abs() < f64::EPSILON,
+            "trailing vehicle should stop when gap < SAFETY_GAP"
+        );
+    }
+
+    #[test]
+    fn trailing_vehicle_moves_when_gap_sufficient() {
+        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let leader_y = 400.0;
+        // Place follower far enough behind.
+        let follower_y = leader_y - half_len - half_len - SAFETY_GAP - 50.0;
+
+        let mut follower = southbound_vehicle(2, follower_y);
+        let ahead_back = leader_y - half_len;
+
+        apply_following_distance(&mut follower, LightState::Red, Some(ahead_back));
+
+        assert!(
+            follower.velocity > 0.0,
+            "trailing vehicle should keep moving when gap >= SAFETY_GAP"
+        );
+    }
+
+    #[test]
+    fn vehicles_queue_at_red_light() {
+        // Simulate three southbound vehicles approaching a red light.
+        let mut vehicles = vec![
+            southbound_vehicle(1, 300.0),
+            southbound_vehicle(2, 150.0),
+            southbound_vehicle(3, 50.0),
+        ];
+
+        let mut light_controller = TrafficController::new();
+        let mut traffic_lights = crate::traffic_light::create_initial_lights();
+
+        // Advance past the North-green phase into a red phase for North.
+        // NorthGreen is first phase; advance past it + AllRed1 + into EastGreen.
+        // During EastGreen, North is red.
+        let advance_time =
+            crate::config::GREEN_DURATION + crate::config::ALL_RED_DURATION + 0.01;
+        light_controller.update(advance_time);
+        light_controller.apply(&mut traffic_lights);
+
+        // Confirm North is now red.
+        assert_eq!(
+            light_controller.light_state_for_direction(Direction::North),
+            LightState::Red,
+        );
+
+        // Run many frames so vehicles reach the stop line and queue up.
+        for _ in 0..600 {
+            tick(&mut vehicles[..], &mut light_controller, &mut traffic_lights, 0.016);
+        }
+
+        // All vehicles should have stopped (Waiting or Approaching with velocity 0).
+        for v in &vehicles {
+            assert!(
+                v.velocity.abs() < f64::EPSILON,
+                "vehicle {} should be stopped (velocity={}, state={:?})",
+                v.id,
+                v.velocity,
+                v.state
+            );
+        }
+
+        // Vehicles should not overlap: check pairwise edge-to-edge gaps.
+        // Sort front-to-back first.
+        let mut sorted = vehicles.clone();
+        sort_front_to_back(&mut sorted);
+        for i in 1..sorted.len() {
+            let ahead_back = sorted[i - 1].back_position();
+            let my_front = sorted[i].front_position();
+            let gap = ahead_back - my_front; // southbound: ahead has higher y
+            assert!(
+                gap >= SAFETY_GAP - 3.0, // allow small tolerance for dt-based movement overshoot
+                "gap between vehicle {} and {} is {}, expected >= {}",
+                sorted[i - 1].id,
+                sorted[i].id,
+                gap,
+                SAFETY_GAP
+            );
+        }
+    }
+
+    #[test]
+    fn intersection_vehicles_not_constrained_by_following() {
+        let mut v = southbound_vehicle(1, 590.0);
+        v.state = VehicleState::InIntersection;
+        v.velocity = VEHICLE_SPEED;
+
+        // Even with a vehicle "ahead" very close, an in-intersection vehicle
+        // should not be stopped.
+        apply_following_distance(&mut v, LightState::Green, Some(595.0));
+
+        assert!(
+            v.velocity > 0.0,
+            "in-intersection vehicle should not be stopped by following distance"
+        );
+    }
+
+    #[test]
+    fn following_distance_resumes_after_gap_opens() {
+        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let mut follower = southbound_vehicle(2, 100.0);
+
+        // First: close gap → vehicle stops.
+        let close_back = 100.0 + half_len + (SAFETY_GAP / 2.0);
+        apply_following_distance(&mut follower, LightState::Green, Some(close_back));
+        assert!(follower.velocity.abs() < f64::EPSILON, "should stop");
+
+        // Second: gap opens → vehicle resumes.
+        let far_back = 100.0 + half_len + SAFETY_GAP + 50.0;
+        apply_following_distance(&mut follower, LightState::Green, Some(far_back));
+        assert!(
+            follower.velocity > 0.0,
+            "should resume when gap opens"
+        );
+    }
+}

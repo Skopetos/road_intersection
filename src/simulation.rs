@@ -57,6 +57,23 @@ pub fn tick(
     // This lets us process leaders before followers.
     sort_front_to_back(vehicles);
 
+    // --- Intersection clearance guard ------------------------------------
+    // Track which approach directions currently have a vehicle mid-crossing.
+    // A vehicle from direction A must not enter the intersection while any
+    // vehicle from direction B ≠ A is still crossing: their bezier paths can
+    // converge to the same exit lane, causing a collision at the exit point.
+    //
+    // NOTE: vehicles from the *same* direction can coexist in the intersection
+    // safely — they entered the same lane and are sequenced by following distance
+    // before ever reaching the stop line, so their paths never cross.
+    let mut dirs_in_intersection = [false; 4]; // indexed by direction_order()
+    for v in vehicles.iter() {
+        if v.state == VehicleState::InIntersection {
+            dirs_in_intersection[direction_order(v.direction) as usize] = true;
+        }
+    }
+    let any_in_intersection = dirs_in_intersection.iter().any(|&b| b);
+
     // --- 3 & 4. Update each vehicle, checking the one ahead ---------------
     // Because we sorted front-to-back, when we process vehicle i the vehicle
     // at index i-1 (if it shares the same direction) is the one directly
@@ -65,7 +82,23 @@ pub fn tick(
     // We iterate by index because we need to peek at the previous vehicle.
     let len = vehicles.len();
     for i in 0..len {
-        let light = light_controller.light_state_for_direction(vehicles[i].direction);
+        let raw_light = light_controller.light_state_for_direction(vehicles[i].direction);
+
+        // Hold a Waiting or Approaching vehicle at the stop line while any
+        // vehicle from a *different* direction is still crossing. Same-direction
+        // vehicles are already spaced by following-distance and can coexist.
+        let my_dir_idx = direction_order(vehicles[i].direction) as usize;
+        let should_block = any_in_intersection
+            && !dirs_in_intersection[my_dir_idx]
+            && matches!(
+                vehicles[i].state,
+                VehicleState::Waiting | VehicleState::Approaching
+            );
+        let light = if should_block {
+            LightState::Red
+        } else {
+            raw_light
+        };
 
         // Find the vehicle directly ahead in the same lane (if any).
         // Because the vec is sorted front-to-back per direction, the vehicle
@@ -150,13 +183,29 @@ fn sort_front_to_back(vehicles: &mut [Vehicle]) {
         // "Front" = closer to / further into the intersection.
         match a.direction {
             // Southbound: higher y is further along → descending y
-            Direction::North => b.pos.1.partial_cmp(&a.pos.1).unwrap_or(std::cmp::Ordering::Equal),
+            Direction::North => b
+                .pos
+                .1
+                .partial_cmp(&a.pos.1)
+                .unwrap_or(std::cmp::Ordering::Equal),
             // Northbound: lower y is further along → ascending y
-            Direction::South => a.pos.1.partial_cmp(&b.pos.1).unwrap_or(std::cmp::Ordering::Equal),
+            Direction::South => a
+                .pos
+                .1
+                .partial_cmp(&b.pos.1)
+                .unwrap_or(std::cmp::Ordering::Equal),
             // Westbound: lower x is further along → ascending x
-            Direction::East => a.pos.0.partial_cmp(&b.pos.0).unwrap_or(std::cmp::Ordering::Equal),
+            Direction::East => a
+                .pos
+                .0
+                .partial_cmp(&b.pos.0)
+                .unwrap_or(std::cmp::Ordering::Equal),
             // Eastbound: higher x is further along → descending x
-            Direction::West => b.pos.0.partial_cmp(&a.pos.0).unwrap_or(std::cmp::Ordering::Equal),
+            Direction::West => b
+                .pos
+                .0
+                .partial_cmp(&a.pos.0)
+                .unwrap_or(std::cmp::Ordering::Equal),
         }
     });
 }
@@ -259,8 +308,7 @@ fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back
         if light == LightState::Green {
             vehicle.target_velocity = VEHICLE_SPEED;
         }
-    } else if vehicle.state == VehicleState::Approaching
-        && vehicle.target_velocity < VEHICLE_SPEED
+    } else if vehicle.state == VehicleState::Approaching && vehicle.target_velocity < VEHICLE_SPEED
     {
         // Vehicle was slowed by following distance — gap has opened, allow
         // it to accelerate back to full speed.
@@ -275,7 +323,7 @@ fn apply_following_distance(vehicle: &mut Vehicle, light: LightState, ahead_back
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{SAFETY_GAP, SPAWN_NORTH, VEHICLE_NS_HEIGHT, VEHICLE_SPEED};
+    use crate::config::{SAFETY_GAP, SPAWN_NORTH, VEHICLE_LENGTH, VEHICLE_SPEED};
     use crate::traffic_light::LightState;
     use crate::vehicle::Route;
 
@@ -301,7 +349,7 @@ mod tests {
     #[test]
     fn trailing_vehicle_stops_when_too_close() {
         // Place two southbound vehicles with a gap smaller than SAFETY_GAP.
-        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let half_len = VEHICLE_LENGTH / 2.0;
         let leader_y = 300.0;
         let follower_y = leader_y - half_len - half_len - (SAFETY_GAP / 2.0);
         // Edge-to-edge gap = leader_back - follower_front
@@ -322,7 +370,7 @@ mod tests {
 
     #[test]
     fn trailing_vehicle_moves_when_gap_sufficient() {
-        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let half_len = VEHICLE_LENGTH / 2.0;
         let leader_y = 400.0;
         // Place follower far enough behind.
         let follower_y = leader_y - half_len - half_len - SAFETY_GAP - 50.0;
@@ -347,22 +395,27 @@ mod tests {
 
     #[test]
     fn vehicles_queue_at_red_light() {
-        // Simulate three southbound vehicles approaching a red light.
+        // Simulate two southbound vehicles approaching a red light.
+        //
+        // With LQF enabled, the test vehicles (Direction::North) contribute to
+        // the north queue count, so the controller re-prioritises North sooner
+        // than a fixed round-robin would. To avoid the light turning green during
+        // the test window, we use vehicles close to the stop line so they stop
+        // quickly, and limit ticks to < 94 frames (the earliest North can turn
+        // green given the East-green remainder and the AllRed window).
         let mut vehicles = vec![
-            southbound_vehicle(1, 300.0),
-            southbound_vehicle(2, 150.0),
-            southbound_vehicle(3, 50.0),
+            southbound_vehicle(1, 510.0), // 10 px before braking zone — stops in ~31 frames
+            southbound_vehicle(2, 410.0), // queues up behind vehicle 1 — stops in ~55 frames
         ];
 
         let mut light_controller = TrafficController::new();
         let mut traffic_lights = crate::traffic_light::create_initial_lights();
 
-        // Advance past the North-green phase into a red phase for North.
-        // NorthGreen is first phase; advance past it + AllRed1 + into EastGreen.
-        // During EastGreen, North is red.
-        let advance_time =
-            crate::config::GREEN_DURATION + crate::config::ALL_RED_DURATION + 0.01;
-        light_controller.update(advance_time);
+        // Advance past the North-green phase into Green(East) with empty queues
+        // so the LQF transition doesn't see our test vehicles yet.
+        let advance_time = crate::config::GREEN_DURATION + crate::config::ALL_RED_DURATION + 0.01;
+        light_controller
+            .update_with_queues(advance_time, &crate::traffic_light::QueueCounts::default());
         light_controller.apply(&mut traffic_lights);
 
         // Confirm North is now red.
@@ -371,14 +424,16 @@ mod tests {
             LightState::Red,
         );
 
-        // Run enough frames for vehicles to reach the stop line and queue up,
-        // but not so many that the congestion-aware cycle rotates back to
-        // NorthGreen (which would let the vehicles proceed on green).
-        // With congestion-aware timing, empty directions get MIN_GREEN_DURATION
-        // (1.0s) each. The cycle through East+AllRed+South+AllRed+West+AllRed
-        // = 3×1.0 + 3×0.5 = 4.5s. Use 200 frames × 0.016s = 3.2s to stay safe.
-        for _ in 0..200 {
-            tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
+        // Run 75 frames (1.2 s). The East-green phase has ~0.99 s remaining,
+        // AllRed follows for 0.5 s. LQF gives North green at ~94 frames.
+        // 75 frames keeps us safely inside the red window for North.
+        for _ in 0..75 {
+            tick(
+                &mut vehicles,
+                &mut light_controller,
+                &mut traffic_lights,
+                0.016,
+            );
         }
 
         // All vehicles should have stopped (Waiting or Approaching with velocity 0).
@@ -476,14 +531,19 @@ mod tests {
         let mut light_controller = TrafficController::new();
         let mut traffic_lights = crate::traffic_light::create_initial_lights();
 
-        let despawned = tick(&mut vehicles, &mut light_controller, &mut traffic_lights, 0.016);
+        let despawned = tick(
+            &mut vehicles,
+            &mut light_controller,
+            &mut traffic_lights,
+            0.016,
+        );
         assert_eq!(despawned, 1, "tick should report one despawned vehicle");
         assert!(vehicles.is_empty());
     }
 
     #[test]
     fn following_distance_resumes_after_gap_opens() {
-        let half_len = VEHICLE_NS_HEIGHT as f64 / 2.0;
+        let half_len = VEHICLE_LENGTH / 2.0;
         let mut follower = southbound_vehicle(2, 100.0);
 
         // First: close gap → vehicle hard-stops (gap < SAFETY_GAP).

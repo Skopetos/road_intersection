@@ -157,18 +157,6 @@ pub const ALL_RED_DURATION: f64 = 0.5;
 // Vehicle geometry
 // ---------------------------------------------------------------------------
 
-/// Width of a north/south-bound vehicle in pixels (narrower dimension).
-pub const VEHICLE_NS_WIDTH: u32 = 20;
-
-/// Height of a north/south-bound vehicle in pixels (longer dimension, along travel axis).
-pub const VEHICLE_NS_HEIGHT: u32 = 40;
-
-/// Width of an east/west-bound vehicle in pixels (longer dimension, along travel axis).
-pub const VEHICLE_EW_WIDTH: u32 = 40;
-
-/// Height of an east/west-bound vehicle in pixels (narrower dimension).
-pub const VEHICLE_EW_HEIGHT: u32 = 20;
-
 /// Default vehicle speed in pixels per second.
 pub const VEHICLE_SPEED: f64 = 150.0;
 

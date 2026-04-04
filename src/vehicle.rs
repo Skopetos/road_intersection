@@ -19,7 +19,7 @@ use crate::config::{
     ACCELERATION_RATE, COLOR_ROUTE_LEFT, COLOR_ROUTE_RIGHT, COLOR_ROUTE_STRAIGHT,
     DECELERATION_RATE, EXIT_EAST_BOUND, EXIT_NORTH_BOUND, EXIT_SOUTH_BOUND, EXIT_WEST_BOUND,
     STOP_LINE_EAST_BOUND, STOP_LINE_NORTH_BOUND, STOP_LINE_SOUTH_BOUND, STOP_LINE_WEST_BOUND,
-    VEHICLE_EW_HEIGHT, VEHICLE_EW_WIDTH, VEHICLE_NS_HEIGHT, VEHICLE_NS_WIDTH, VEHICLE_SPEED,
+    VEHICLE_LENGTH, VEHICLE_SPEED, VEHICLE_WIDTH,
 };
 use crate::intersection;
 use crate::traffic_light::{Direction, LightState};
@@ -124,8 +124,7 @@ impl Vehicle {
     /// in the `Approaching` state at `VEHICLE_SPEED`. The intersection path
     /// and headings are precomputed at construction time.
     pub fn new(id: u64, pos: (f64, f64), direction: Direction, route: Route) -> Self {
-        let (path, path_headings, exit_direction) =
-            intersection::compute_path(direction, route);
+        let (path, path_headings, exit_direction) = intersection::compute_path(direction, route);
         let heading = intersection::heading_for_direction(direction);
         Self {
             id,
@@ -145,24 +144,14 @@ impl Vehicle {
     }
 
     /// Return the half-length of this vehicle along its travel axis.
-    ///
-    /// North/south-bound vehicles are taller (`VEHICLE_NS_HEIGHT`), so their
-    /// half-length is half the height. East/west-bound vehicles are wider
-    /// (`VEHICLE_EW_WIDTH`), so their half-length is half the width.
     fn half_length(&self) -> f64 {
-        match self.direction {
-            Direction::North | Direction::South => VEHICLE_NS_HEIGHT as f64 / 2.0,
-            Direction::East | Direction::West => VEHICLE_EW_WIDTH as f64 / 2.0,
-        }
+        VEHICLE_LENGTH / 2.0
     }
 
     /// Return the half-width of this vehicle perpendicular to its travel axis.
     #[allow(dead_code)]
     fn half_width(&self) -> f64 {
-        match self.direction {
-            Direction::North | Direction::South => VEHICLE_NS_WIDTH as f64 / 2.0,
-            Direction::East | Direction::West => VEHICLE_EW_HEIGHT as f64 / 2.0,
-        }
+        VEHICLE_WIDTH / 2.0
     }
 
     /// Return the position of this vehicle's **front edge** along the travel axis.
@@ -187,11 +176,12 @@ impl Vehicle {
 
     /// Compute the stop position (vehicle center) for the given direction.
     fn stop_center_position(direction: Direction) -> f64 {
+        let half = VEHICLE_LENGTH / 2.0;
         match direction {
-            Direction::North => STOP_LINE_SOUTH_BOUND - (VEHICLE_NS_HEIGHT as f64 / 2.0),
-            Direction::South => STOP_LINE_NORTH_BOUND + (VEHICLE_NS_HEIGHT as f64 / 2.0),
-            Direction::East => STOP_LINE_WEST_BOUND + (VEHICLE_EW_WIDTH as f64 / 2.0),
-            Direction::West => STOP_LINE_EAST_BOUND - (VEHICLE_EW_WIDTH as f64 / 2.0),
+            Direction::North => STOP_LINE_SOUTH_BOUND - half,
+            Direction::South => STOP_LINE_NORTH_BOUND + half,
+            Direction::East => STOP_LINE_WEST_BOUND + half,
+            Direction::West => STOP_LINE_EAST_BOUND - half,
         }
     }
 
@@ -502,7 +492,7 @@ mod tests {
             "vehicle velocity should be zero while waiting"
         );
 
-        let front_edge = v.pos.0 - (VEHICLE_EW_WIDTH as f64 / 2.0);
+        let front_edge = v.pos.0 - (VEHICLE_LENGTH / 2.0);
         assert!(
             (front_edge - STOP_LINE_WEST_BOUND).abs() < 1.0,
             "front edge ({front_edge}) should be at stop line ({STOP_LINE_WEST_BOUND})"
@@ -561,10 +551,16 @@ mod tests {
     fn heading_is_set_on_construction() {
         use std::f64::consts::PI;
         let v = Vehicle::new(9, SPAWN_NORTH, Direction::North, Route::Straight);
-        assert!((v.heading - PI / 2.0).abs() < 0.01, "north heading should be PI/2");
+        assert!(
+            (v.heading - PI / 2.0).abs() < 0.01,
+            "north heading should be PI/2"
+        );
 
         let v = Vehicle::new(10, (630.0, 1000.0), Direction::South, Route::Straight);
-        assert!((v.heading - (-PI / 2.0)).abs() < 0.01, "south heading should be -PI/2");
+        assert!(
+            (v.heading - (-PI / 2.0)).abs() < 0.01,
+            "south heading should be -PI/2"
+        );
     }
 
     #[test]

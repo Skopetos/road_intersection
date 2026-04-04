@@ -15,7 +15,9 @@ mod simulation;
 mod traffic_light;
 mod vehicle;
 
-use config::{COLOR_GRASS, FRAME_DURATION_MS, SPAWN_COOLDOWN_SECS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH};
+use config::{
+    COLOR_GRASS, FRAME_DURATION_MS, SPAWN_COOLDOWN_SECS, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH,
+};
 use rand::seq::SliceRandom;
 use sdl2::pixels::Color;
 use std::collections::HashMap;
@@ -128,6 +130,10 @@ fn main() -> Result<(), String> {
             delta_time,
         );
         _total_throughput += despawned as u64;
+
+        // Update window title with live throughput counter.
+        let title = format!("{} | Through: {}", WINDOW_TITLE, _total_throughput);
+        canvas.window_mut().set_title(&title).unwrap_or(());
 
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).

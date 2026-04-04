@@ -1,21 +1,14 @@
 //! Traffic light state machine and cycling logic.
 //!
-//! The intersection uses an eight-phase cycle that gives each direction its own
-//! exclusive green phase, with an all-red safety window between each transition.
-//! This prevents any possibility of turning conflicts since only one direction's
-//! vehicles move through the intersection at a time.
+//! The intersection uses a Longest Queue First (LQF) algorithm: after each
+//! all-red safety window the controller inspects per-direction vehicle queues
+//! and gives green to the direction with the most waiting vehicles. On ties,
+//! a round-robin order (N → E → S → W) ensures no direction is starved.
 //!
 //! Cycle:
-//!   1. `NorthGreen` — North light green, all others red   (GREEN_DURATION seconds)
-//!   2. `AllRed1`    — all lights red                       (ALL_RED_DURATION seconds)
-//!   3. `EastGreen`  — East light green, all others red     (GREEN_DURATION seconds)
-//!   4. `AllRed2`    — all lights red                       (ALL_RED_DURATION seconds)
-//!   5. `SouthGreen` — South light green, all others red    (GREEN_DURATION seconds)
-//!   6. `AllRed3`    — all lights red                       (ALL_RED_DURATION seconds)
-//!   7. `WestGreen`  — West light green, all others red     (GREEN_DURATION seconds)
-//!   8. `AllRed4`    — all lights red                       (ALL_RED_DURATION seconds)
-//!
-//! The cycle then repeats from phase 1.
+//!   1. `Green(D)` — direction D has green, all others red  (dynamic duration)
+//!   2. `AllRed`   — all lights red                          (ALL_RED_DURATION seconds)
+//!   then repeat, picking the busiest direction next.
 
 use crate::config::{
     ALL_RED_DURATION, GREEN_DURATION, GREEN_PER_VEHICLE, MAX_GREEN_DURATION, MIN_GREEN_DURATION,
@@ -60,108 +53,23 @@ pub enum LightState {
 
 /// Represents the current phase of the intersection-wide traffic cycle.
 ///
-/// Each direction gets its own exclusive green phase, separated by all-red
-/// safety windows. The cycle proceeds in strict order:
-/// `NorthGreen` → `AllRed1` → `EastGreen` → `AllRed2` → `SouthGreen` →
-/// `AllRed3` → `WestGreen` → `AllRed4` → `NorthGreen` → …
+/// Either one direction has an exclusive green light or all lights are red
+/// (the safety window between green phases).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrafficPhase {
-    /// Only the North light is green (southbound vehicles may proceed).
-    NorthGreen,
-    /// All lights red (safety window after North, before East).
-    AllRed1,
-    /// Only the East light is green (westbound vehicles may proceed).
-    EastGreen,
-    /// All lights red (safety window after East, before South).
-    AllRed2,
-    /// Only the South light is green (northbound vehicles may proceed).
-    SouthGreen,
-    /// All lights red (safety window after South, before West).
-    AllRed3,
-    /// Only the West light is green (eastbound vehicles may proceed).
-    WestGreen,
-    /// All lights red (safety window after West, before North).
-    AllRed4,
+    /// One direction has green; all others are red.
+    Green(Direction),
+    /// All lights are red (safety window between green phases).
+    AllRed,
 }
 
 impl TrafficPhase {
-    /// Return the fixed duration in seconds for this phase (used as a fallback
-    /// for green phases when no queue data is available, and always used for
-    /// all-red phases).
-    fn duration(self) -> f64 {
-        match self {
-            TrafficPhase::NorthGreen
-            | TrafficPhase::EastGreen
-            | TrafficPhase::SouthGreen
-            | TrafficPhase::WestGreen => GREEN_DURATION,
-            TrafficPhase::AllRed1
-            | TrafficPhase::AllRed2
-            | TrafficPhase::AllRed3
-            | TrafficPhase::AllRed4 => ALL_RED_DURATION,
-        }
-    }
-
-    /// Return the [`Direction`] that has a green light during this phase, or
-    /// `None` for all-red phases.
-    fn green_direction(self) -> Option<Direction> {
-        match self {
-            TrafficPhase::NorthGreen => Some(Direction::North),
-            TrafficPhase::EastGreen => Some(Direction::East),
-            TrafficPhase::SouthGreen => Some(Direction::South),
-            TrafficPhase::WestGreen => Some(Direction::West),
-            _ => None,
-        }
-    }
-
-    /// Return the next phase in the cycle.
-    fn next(self) -> TrafficPhase {
-        match self {
-            TrafficPhase::NorthGreen => TrafficPhase::AllRed1,
-            TrafficPhase::AllRed1 => TrafficPhase::EastGreen,
-            TrafficPhase::EastGreen => TrafficPhase::AllRed2,
-            TrafficPhase::AllRed2 => TrafficPhase::SouthGreen,
-            TrafficPhase::SouthGreen => TrafficPhase::AllRed3,
-            TrafficPhase::AllRed3 => TrafficPhase::WestGreen,
-            TrafficPhase::WestGreen => TrafficPhase::AllRed4,
-            TrafficPhase::AllRed4 => TrafficPhase::NorthGreen,
-        }
-    }
 
     /// Determine the [`LightState`] a given direction should show in this phase.
     fn light_state_for(self, direction: Direction) -> LightState {
         match self {
-            TrafficPhase::NorthGreen => {
-                if direction == Direction::North {
-                    LightState::Green
-                } else {
-                    LightState::Red
-                }
-            }
-            TrafficPhase::EastGreen => {
-                if direction == Direction::East {
-                    LightState::Green
-                } else {
-                    LightState::Red
-                }
-            }
-            TrafficPhase::SouthGreen => {
-                if direction == Direction::South {
-                    LightState::Green
-                } else {
-                    LightState::Red
-                }
-            }
-            TrafficPhase::WestGreen => {
-                if direction == Direction::West {
-                    LightState::Green
-                } else {
-                    LightState::Red
-                }
-            }
-            TrafficPhase::AllRed1
-            | TrafficPhase::AllRed2
-            | TrafficPhase::AllRed3
-            | TrafficPhase::AllRed4 => LightState::Red,
+            TrafficPhase::Green(d) if d == direction => LightState::Green,
+            _ => LightState::Red,
         }
     }
 }
@@ -227,70 +135,97 @@ fn compute_green_duration(queue_count: usize) -> f64 {
     raw.clamp(MIN_GREEN_DURATION, MAX_GREEN_DURATION)
 }
 
-/// Manages the coordinated cycling of all four traffic lights.
+/// Round-robin service order used for tie-breaking in the LQF algorithm.
+const DIRECTION_ORDER: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+/// Pick the direction with the most waiting vehicles.
 ///
-/// Holds the current [`TrafficPhase`] and a countdown timer. Each frame the
-/// caller passes delta time to [`TrafficController::update`], which ticks
-/// the timer and advances the phase when the timer expires.
+/// On ties, the direction that comes next in round-robin order after `last`
+/// wins, ensuring no direction is permanently starved when all queues are equal.
+fn pick_busiest_direction(queues: &QueueCounts, last: Direction) -> Direction {
+    let start = DIRECTION_ORDER.iter().position(|&d| d == last).unwrap_or(0);
+
+    let mut best_dir = DIRECTION_ORDER[(start + 1) % 4];
+    let mut best_count = queues.for_direction(best_dir);
+
+    for i in 2..=4 {
+        let d = DIRECTION_ORDER[(start + i) % 4];
+        let count = queues.for_direction(d);
+        if count > best_count {
+            best_count = count;
+            best_dir = d;
+        }
+    }
+    best_dir
+}
+
+/// Manages the coordinated cycling of all four traffic lights using a
+/// Longest Queue First (LQF) strategy.
 ///
-/// When queue counts are provided via [`TrafficController::update_with_queues`],
-/// the controller computes a congestion-aware green duration at the start of
-/// each green phase. Busier directions receive longer green time (up to
-/// `MAX_GREEN_DURATION`), while idle directions get `MIN_GREEN_DURATION`.
+/// After each all-red safety window the controller picks the direction with
+/// the longest waiting queue and gives it green. Ties are broken by
+/// round-robin order (N → E → S → W) so no direction is permanently starved.
+///
+/// Each frame the caller passes delta time to [`TrafficController::update_with_queues`],
+/// which ticks the timer and advances the phase when the timer expires.
 #[derive(Debug)]
 pub struct TrafficController {
     /// Current phase of the intersection cycle.
     phase: TrafficPhase,
     /// Seconds remaining in the current phase.
     timer: f64,
+    /// The last direction that was given green; used for round-robin tie-breaking.
+    last_green: Direction,
 }
 
 impl TrafficController {
-    /// Create a new controller starting in the `NorthGreen` phase with a full timer.
+    /// Create a new controller starting with North green and a full timer.
     pub fn new() -> Self {
-        let phase = TrafficPhase::NorthGreen;
         Self {
-            phase,
-            timer: phase.duration(),
+            phase: TrafficPhase::Green(Direction::North),
+            timer: GREEN_DURATION,
+            last_green: Direction::North,
         }
     }
 
-    /// Advance the traffic light cycle by `dt` seconds (fixed-duration fallback).
-    ///
-    /// When the timer expires the controller transitions to the next phase and
-    /// carries any leftover time forward so that phase durations remain accurate
-    /// regardless of frame rate. Green phases use `MIN_GREEN_DURATION` (zero
-    /// queues). This method is a convenience wrapper around
+    /// Advance the traffic light cycle by `dt` seconds using zero queues
+    /// (round-robin fallback). Convenience wrapper around
     /// [`update_with_queues`](Self::update_with_queues).
     #[allow(dead_code)]
     pub fn update(&mut self, dt: f64) {
         self.update_with_queues(dt, &QueueCounts::default());
     }
 
-    /// Advance the traffic light cycle by `dt` seconds using congestion-aware
-    /// green durations derived from the given queue counts.
+    /// Advance the traffic light cycle by `dt` seconds using LQF scheduling.
     ///
-    /// When the timer expires and the next phase is a green phase, its duration
-    /// is computed from the queue length for that direction. All-red phases
-    /// always use the fixed `ALL_RED_DURATION`.
+    /// When a green phase expires the controller transitions to all-red.
+    /// When all-red expires it inspects `queues` and gives green to the
+    /// direction with the most waiting vehicles (ties broken by round-robin).
+    /// Leftover time is carried forward so that durations remain accurate
+    /// regardless of frame rate.
     pub fn update_with_queues(&mut self, dt: f64, queues: &QueueCounts) {
         self.timer -= dt;
 
         // Handle the case where dt is large enough to skip through one or more
         // phases (e.g. during a lag spike). The while-loop drains excess time.
         while self.timer <= 0.0 {
-            self.phase = self.phase.next();
-            self.timer += Self::phase_duration(self.phase, queues);
-        }
-    }
-
-    /// Compute the duration for a phase, using congestion-aware timing for
-    /// green phases and fixed timing for all-red phases.
-    fn phase_duration(phase: TrafficPhase, queues: &QueueCounts) -> f64 {
-        if let Some(dir) = phase.green_direction() {
-            compute_green_duration(queues.for_direction(dir))
-        } else {
-            ALL_RED_DURATION
+            match self.phase {
+                TrafficPhase::Green(d) => {
+                    self.last_green = d;
+                    self.phase = TrafficPhase::AllRed;
+                    self.timer += ALL_RED_DURATION;
+                }
+                TrafficPhase::AllRed => {
+                    let next_dir = pick_busiest_direction(queues, self.last_green);
+                    self.phase = TrafficPhase::Green(next_dir);
+                    self.timer += compute_green_duration(queues.for_direction(next_dir));
+                }
+            }
         }
     }
 
@@ -355,8 +290,8 @@ mod tests {
         let mut controller = TrafficController::new();
         let mut lights = create_initial_lights();
 
-        // The initial NorthGreen phase uses the fixed GREEN_DURATION (set at
-        // construction time). Tick just past it into AllRed1.
+        // The initial Green(North) phase uses GREEN_DURATION. Tick just past it
+        // into AllRed.
         controller.update(GREEN_DURATION + 0.01);
         controller.apply(&mut lights);
 
@@ -370,7 +305,8 @@ mod tests {
         let mut controller = TrafficController::new();
         let mut lights = create_initial_lights();
 
-        // Tick through NorthGreen (fixed GREEN_DURATION) + AllRed1 into EastGreen.
+        // With zero queues the LQF round-robin picks East after North.
+        // Tick through Green(North) + AllRed into Green(East).
         controller.update(GREEN_DURATION + ALL_RED_DURATION + 0.01);
         controller.apply(&mut lights);
 
@@ -387,13 +323,12 @@ mod tests {
         let mut controller = TrafficController::new();
         let mut lights = create_initial_lights();
 
-        // With zero queues (default update), green phases after the initial one
-        // use MIN_GREEN_DURATION. The first NorthGreen uses the fixed
-        // GREEN_DURATION set at construction.
-        // Cycle: GREEN_DURATION + ALL_RED + 3*(MIN_GREEN_DURATION + ALL_RED)
-        let full_cycle = GREEN_DURATION
-            + ALL_RED_DURATION
-            + 3.0 * (MIN_GREEN_DURATION + ALL_RED_DURATION);
+        // With zero queues, round-robin cycles N → E → S → W → N.
+        // Green phases after the first use MIN_GREEN_DURATION; the first uses
+        // GREEN_DURATION.
+        // Full cycle = GREEN_DURATION + ALL_RED + 3*(MIN_GREEN_DURATION + ALL_RED)
+        let full_cycle =
+            GREEN_DURATION + ALL_RED_DURATION + 3.0 * (MIN_GREEN_DURATION + ALL_RED_DURATION);
         controller.update(full_cycle + 0.01);
         controller.apply(&mut lights);
 
@@ -407,7 +342,9 @@ mod tests {
 
     #[test]
     fn congestion_extends_green_duration() {
-        // With 8 waiting vehicles at 0.5s each: 2.0 + 8*0.5 = 6.0s green.
+        // LQF: after initial Green(North) + AllRed, north still has 8 vehicles
+        // so LQF picks North again with duration = MIN_GREEN + 8*0.5 = 5.0s.
+        // Advance 4.5s into that second green — North should still be green.
         let queues = QueueCounts {
             north: 8,
             ..Default::default()
@@ -415,17 +352,9 @@ mod tests {
         let mut controller = TrafficController::new();
         let mut lights = create_initial_lights();
 
-        // Advance past the initial fixed NorthGreen into AllRed1, then into
-        // EastGreen (0 queue → MIN_GREEN), then AllRed2, then SouthGreen (0),
-        // AllRed3, WestGreen (0), AllRed4, and back to NorthGreen.
-        // This time NorthGreen should get the congestion-aware duration.
-        let first_cycle = GREEN_DURATION
-            + ALL_RED_DURATION
-            + 3.0 * (MIN_GREEN_DURATION + ALL_RED_DURATION);
-        // Now we are at the start of the second NorthGreen with 8 vehicles.
-        // The congestion-aware duration = MIN_GREEN + 8*0.5 = 1.0 + 4.0 = 5.0.
-        // Advance 4.5s — should still be in NorthGreen.
-        controller.update_with_queues(first_cycle + 4.5, &queues);
+        // GREEN_DURATION (initial) + ALL_RED + 4.5s into second North green.
+        let tick = GREEN_DURATION + ALL_RED_DURATION + 4.5;
+        controller.update_with_queues(tick, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {
@@ -439,12 +368,43 @@ mod tests {
             }
         }
 
-        // Advance past the 5.0s green into AllRed1.
+        // Advance past the 5.0s green (only 0.5s remain) into AllRed.
         controller.update_with_queues(0.6, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {
-            assert_eq!(light.state, LightState::Red, "should be in all-red after extended green");
+            assert_eq!(
+                light.state,
+                LightState::Red,
+                "should be in all-red after extended green"
+            );
+        }
+    }
+
+    #[test]
+    fn lqf_picks_busiest_direction() {
+        // South has the most vehicles; LQF should skip the round-robin next
+        // (East) and give green directly to South after the first AllRed.
+        let queues = QueueCounts {
+            south: 5,
+            ..Default::default()
+        };
+        let mut controller = TrafficController::new();
+        let mut lights = create_initial_lights();
+
+        // Tick past initial Green(North) + AllRed.
+        controller.update_with_queues(GREEN_DURATION + ALL_RED_DURATION + 0.01, &queues);
+        controller.apply(&mut lights);
+
+        for light in &lights {
+            match light.direction {
+                Direction::South => assert_eq!(
+                    light.state,
+                    LightState::Green,
+                    "south should be green — LQF should pick the busiest queue"
+                ),
+                _ => assert_eq!(light.state, LightState::Red),
+            }
         }
     }
 

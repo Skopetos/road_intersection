@@ -33,7 +33,6 @@ src/
   input.rs             -- SDL2 event handling, spawn commands, cooldown enforcement
   renderer.rs          -- all SDL2 draw calls (roads, vehicles, lights, HUD)
   simulation.rs        -- tick function that ties everything together each frame
-  stats.rs             -- live counters (vehicles per lane, throughput, queue lengths)
 ```
 
 ### Module Responsibilities
@@ -70,12 +69,10 @@ intersection, stop lines, traffic lights, vehicles, HUD overlay.
 vehicle, and intersection modules in the correct order. Handles the update sequence:
 lights tick, vehicles decide (stop/go/turn), vehicles move, exited vehicles despawn.
 
-**`stats.rs`** — Counts vehicles per lane, tracks throughput (vehicles that completed
-traversal), records current light phase timings. Provides data for the HUD overlay.
-
 ## Key Data Structures
 
 ### `Direction` enum
+
 ```rust
 enum Direction {
     North, // entering from north, traveling south (top to bottom)
@@ -86,6 +83,7 @@ enum Direction {
 ```
 
 ### `Route` enum
+
 ```rust
 enum Route {
     Straight, // continue across the intersection
@@ -93,12 +91,15 @@ enum Route {
     Right,    // turn right
 }
 ```
+
 Color mapping:
+
 - Straight: **White** (#FFFFFF)
 - Left: **Cornflower Blue** (#6495ED)
 - Right: **Yellow** (#FFD700)
 
 ### `VehicleState` enum
+
 ```rust
 enum VehicleState {
     Approaching,    // moving toward the intersection
@@ -110,6 +111,7 @@ enum VehicleState {
 ```
 
 ### `Vehicle`
+
 ```rust
 struct Vehicle {
     id: u64,
@@ -125,6 +127,7 @@ struct Vehicle {
 ```
 
 ### `TrafficLight`
+
 ```rust
 struct TrafficLight {
     direction: Direction,        // which approach lane it controls
@@ -136,6 +139,7 @@ struct TrafficLight {
 ```
 
 ### `Lane`
+
 ```rust
 struct Lane {
     direction: Direction,
@@ -171,13 +175,10 @@ loop {
     // 5. Cleanup — mark exited vehicles as Despawned, remove from Vec
     vehicle::despawn_exited(&mut vehicles, window_bounds)
 
-    // 6. Stats — update counters
-    stats::update(&vehicles, &lights)
+    // 6. Render — clear canvas, draw everything in layer order
+    renderer::draw(&canvas, &roads, &vehicles, &lights)
 
-    // 7. Render — clear canvas, draw everything in layer order
-    renderer::draw(&canvas, &roads, &vehicles, &lights, &stats)
-
-    // 8. Frame cap — sleep to maintain 60 FPS target
+    // 7. Frame cap — sleep to maintain 60 FPS target
     sleep_to_target_fps(60)
 }
 ```
@@ -213,16 +214,18 @@ The window is 1200x1200. Roads are centered.
 ```
 
 Stop lines sit at the intersection boundary:
+
 - Southbound: y = 540
 - Northbound: y = 660
-- Westbound:  x = 660
-- Eastbound:  x = 540
+- Westbound: x = 660
+- Eastbound: x = 540
 
 Vehicle spawn points are at the window edges along the appropriate lane.
 
 ## Scope
 
 ### In scope (core requirements)
+
 - Two crossing roads with one lane per direction (4 lanes total)
 - Traffic lights with red/green only at each intersection entry
 - Vehicles spawn on keyboard input (arrow keys + `r` + `Esc`)
@@ -238,11 +241,13 @@ Vehicle spawn points are at the window edges along the appropriate lane.
 - Dynamic lane capacity: `floor(lane_length / (vehicle_length + safety_gap))`
 
 ### In scope (polish)
+
 - Statistics overlay (queue lengths, light timings, vehicle counts)
 - Smooth rendering at 60 FPS
 - Proper lane markings and visual clarity
 
 ### Out of scope (bonus, later)
+
 - Sprite-based vehicles and animations
 - Emergency vehicles
 - More than 4 lanes

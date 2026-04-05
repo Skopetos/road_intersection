@@ -38,6 +38,7 @@ pub fn draw(
     road::draw_roads(canvas)?;
     draw_traffic_lights(canvas, lights)?;
     draw_vehicles(canvas, vehicles)?;
+    crate::hud::draw_hud(canvas)?;
     Ok(())
 }
 

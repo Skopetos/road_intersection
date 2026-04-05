@@ -7,6 +7,7 @@
 //!   4. Shut down cleanly on `Esc` or window-close.
 
 mod config;
+mod hud;
 mod input;
 mod intersection;
 mod renderer;

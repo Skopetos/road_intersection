@@ -7,7 +7,9 @@ A real-time traffic intersection simulation built in Rust using SDL2. Two roads 
 - **Four-way intersection** with two crossing roads, one lane per direction
 - **Traffic lights** at each intersection entry with red/green signals
 - **One-at-a-time green cycle** — only one direction gets green at a time, eliminating turning conflicts
-- **Congestion-aware algorithm** — green duration scales dynamically with queue length (1s base + 0.5s per waiting vehicle, capped at 8s)
+- **Congestion-aware LQF algorithm** — after each all-red window the direction with the most waiting vehicles gets green; ties broken by round-robin (N → E → S → W)
+- **Hold-green when idle** — when no vehicles are present the active green phase is held indefinitely; the cycle resumes as soon as vehicles appear
+- **Dynamic green duration** — green duration scales with queue length (1s base + 0.5s per waiting vehicle, capped at 8s)
 - **Keyboard-controlled spawning** — arrow keys spawn vehicles from corresponding directions, with random route assignment
 - **Three route types** with color coding:
   - White — straight through
@@ -29,16 +31,19 @@ A real-time traffic intersection simulation built in Rust using SDL2. Two roads 
 ### Installing SDL2
 
 **Ubuntu/Debian:**
+
 ```bash
 sudo apt install libsdl2-dev
 ```
 
 **macOS (Homebrew):**
+
 ```bash
 brew install sdl2
 ```
 
 **Arch Linux:**
+
 ```bash
 sudo pacman -S sdl2
 ```
@@ -52,14 +57,14 @@ cargo run --release
 
 ## Controls
 
-| Key | Action |
-|-----|--------|
-| `Up` | Spawn vehicle from south (heading north) |
-| `Down` | Spawn vehicle from north (heading south) |
-| `Left` | Spawn vehicle from east (heading west) |
-| `Right` | Spawn vehicle from west (heading east) |
-| `R` | Spawn vehicle from a random direction |
-| `Esc` | Quit the simulation |
+| Key     | Action                                   |
+| ------- | ---------------------------------------- |
+| `Up`    | Spawn vehicle from south (heading north) |
+| `Down`  | Spawn vehicle from north (heading south) |
+| `Left`  | Spawn vehicle from east (heading west)   |
+| `Right` | Spawn vehicle from west (heading east)   |
+| `R`     | Spawn vehicle from a random direction    |
+| `Esc`   | Quit the simulation                      |
 
 A cooldown (1 second) prevents spamming vehicles in the same lane. Spawning is also blocked if a vehicle is too close to the spawn point.
 
@@ -93,14 +98,19 @@ Each frame follows this sequence:
 
 ### Traffic Light Cycle
 
-The intersection uses an eight-phase cycle with all-red safety windows:
+The intersection uses a two-phase cycle with all-red safety windows:
 
 ```
-NorthGreen (dynamic) → AllRed (0.5s) → EastGreen (dynamic) → AllRed (0.5s) →
-SouthGreen (dynamic) → AllRed (0.5s) → WestGreen (dynamic) → AllRed (0.5s) → repeat
+Green(D) — direction D has green, all others red  (dynamic duration)
+  → AllRed (0.5s)
+  → Green(D') — LQF picks the busiest direction next
+  → AllRed (0.5s)
+  → ... repeat
 ```
 
-Green duration adapts each cycle: `min(1.0 + 0.5 * queue_count, 8.0)` seconds.
+The default round-robin order (N → E → S → W) is used for tie-breaking when queues are equal. When no vehicles are present the active green phase is held frozen; the timer resumes once any vehicle appears.
+
+Green duration formula: `clamp(1.0 + 0.5 × queue_count, 1.0, 8.0)` seconds.
 
 ### Vehicle State Machine
 
@@ -117,6 +127,7 @@ Approaching → (red light) → Waiting → (green light) → InIntersection →
 ### Turning Paths
 
 Vehicle turns use cubic Bezier curves with four control points:
+
 - **P0**: intersection entry point
 - **P1**: extends from entry along approach heading
 - **P2**: extends back from exit along exit heading
@@ -128,17 +139,17 @@ Right turns use 25px control arms (tight curve), left turns use 50px (wider curv
 
 All constants are centralized in `src/config.rs`:
 
-| Constant | Value | Description |
-|----------|-------|-------------|
-| Window size | 1200x1200 | Simulation window dimensions |
-| Lane width | 60px | Width of each lane |
-| Vehicle speed | 150 px/s | Constant travel speed |
-| Deceleration | 300 px/s² | Braking rate |
-| Acceleration | 200 px/s² | Resume rate |
-| Safety gap | 60px | Minimum edge-to-edge following distance |
-| Spawn cooldown | 1.0s | Minimum time between spawns per lane |
-| Min green | 1.0s | Minimum green phase duration |
-| Max green | 8.0s | Maximum green phase duration |
+| Constant       | Value     | Description                             |
+| -------------- | --------- | --------------------------------------- |
+| Window size    | 1200x1200 | Simulation window dimensions            |
+| Lane width     | 60px      | Width of each lane                      |
+| Vehicle speed  | 150 px/s  | Constant travel speed                   |
+| Deceleration   | 300 px/s² | Braking rate                            |
+| Acceleration   | 200 px/s² | Resume rate                             |
+| Safety gap     | 60px      | Minimum edge-to-edge following distance |
+| Spawn cooldown | 1.0s      | Minimum time between spawns per lane    |
+| Min green      | 1.0s      | Minimum green phase duration            |
+| Max green      | 8.0s      | Maximum green phase duration            |
 
 ## Testing
 
@@ -146,4 +157,4 @@ All constants are centralized in `src/config.rs`:
 cargo test
 ```
 
-The project includes 51 unit tests covering traffic light cycling, vehicle movement, following distance, Bezier path computation, spawn clearance, despawn logic, and congestion-aware timing.
+The project includes 52 unit tests covering traffic light cycling, vehicle movement, following distance, Bezier path computation, spawn clearance, despawn logic, and congestion-aware timing.

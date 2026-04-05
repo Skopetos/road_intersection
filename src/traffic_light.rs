@@ -64,7 +64,6 @@ pub enum TrafficPhase {
 }
 
 impl TrafficPhase {
-
     /// Determine the [`LightState`] a given direction should show in this phase.
     fn light_state_for(self, direction: Direction) -> LightState {
         match self {
@@ -305,8 +304,13 @@ mod tests {
         let mut lights = create_initial_lights();
 
         // The initial Green(North) phase uses GREEN_DURATION. Tick just past it
-        // into AllRed.
-        controller.update(GREEN_DURATION + 0.01);
+        // into AllRed. A non-zero queue is required because the controller holds
+        // green indefinitely when no vehicles are present.
+        let queues = QueueCounts {
+            north: 1,
+            ..Default::default()
+        };
+        controller.update_with_queues(GREEN_DURATION + 0.01, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {
@@ -319,9 +323,15 @@ mod tests {
         let mut controller = TrafficController::new();
         let mut lights = create_initial_lights();
 
-        // With zero queues the LQF round-robin picks East after North.
+        // East has the only waiting vehicle, so LQF picks East after North.
+        // A non-zero total is required to allow phase transitions (the controller
+        // holds green when no vehicles are present).
         // Tick through Green(North) + AllRed into Green(East).
-        controller.update(GREEN_DURATION + ALL_RED_DURATION + 0.01);
+        let queues = QueueCounts {
+            east: 1,
+            ..Default::default()
+        };
+        controller.update_with_queues(GREEN_DURATION + ALL_RED_DURATION + 0.01, &queues);
         controller.apply(&mut lights);
 
         for light in &lights {

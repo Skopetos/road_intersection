@@ -411,11 +411,16 @@ mod tests {
         let mut light_controller = TrafficController::new();
         let mut traffic_lights = crate::traffic_light::create_initial_lights();
 
-        // Advance past the North-green phase into Green(East) with empty queues
-        // so the LQF transition doesn't see our test vehicles yet.
+        // Advance past the North-green phase into Green(East). A non-zero east
+        // queue is required to allow phase transitions — the controller holds
+        // green indefinitely when no vehicles are present. Using east:1 ensures
+        // LQF picks East after AllRed, giving North a red light for the test.
         let advance_time = crate::config::GREEN_DURATION + crate::config::ALL_RED_DURATION + 0.01;
-        light_controller
-            .update_with_queues(advance_time, &crate::traffic_light::QueueCounts::default());
+        let seed_queues = crate::traffic_light::QueueCounts {
+            east: 1,
+            ..Default::default()
+        };
+        light_controller.update_with_queues(advance_time, &seed_queues);
         light_controller.apply(&mut traffic_lights);
 
         // Confirm North is now red.

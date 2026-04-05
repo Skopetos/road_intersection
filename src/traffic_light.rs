@@ -209,6 +209,20 @@ impl TrafficController {
     /// Leftover time is carried forward so that durations remain accurate
     /// regardless of frame rate.
     pub fn update_with_queues(&mut self, dt: f64, queues: &QueueCounts) {
+        let total = queues.north + queues.south + queues.east + queues.west;
+
+        // No cars: hold the current green frozen; skip AllRed immediately.
+        if total == 0 {
+            match self.phase {
+                TrafficPhase::Green(_) => return,
+                TrafficPhase::AllRed => {
+                    self.phase = TrafficPhase::Green(self.last_green);
+                    self.timer = GREEN_DURATION;
+                    return;
+                }
+            }
+        }
+
         self.timer -= dt;
 
         // Handle the case where dt is large enough to skip through one or more

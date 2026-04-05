@@ -131,9 +131,11 @@ fn main() -> Result<(), String> {
         );
         _total_throughput += despawned as u64;
 
-        // Update window title with live throughput counter.
-        let title = format!("{} | Through: {}", WINDOW_TITLE, _total_throughput);
-        canvas.window_mut().set_title(&title).unwrap_or(());
+        // Update window title with live throughput counter (only when it changes).
+        if despawned > 0 {
+            let title = format!("{} | Through: {}", WINDOW_TITLE, _total_throughput);
+            canvas.window_mut().set_title(&title).unwrap_or(());
+        }
 
         // --- Render --------------------------------------------------------
         // Clear the entire canvas to dark green (grass).
